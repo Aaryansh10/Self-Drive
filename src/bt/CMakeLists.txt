@@ -14,11 +14,13 @@ find_package(behaviortree_ros2 REQUIRED)
 find_package(fusion_interfaces REQUIRED)
 find_package(lane_change_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
+find_package(parking_interfaces REQUIRED)
 
 add_executable(bt_executor src/bt_executor.cpp)
 target_include_directories(bt_executor PRIVATE 
                             ${CMAKE_CURRENT_SOURCE_DIR}/include )
-ament_target_dependencies(bt_executor rclcpp rclcpp_action std_msgs fusion_interfaces lane_change_interfaces behaviortree_ros2 behaviortree_cpp)
+ament_target_dependencies(bt_executor rclcpp rclcpp_action std_msgs std_srvs parking_interfaces fusion_interfaces lane_change_interfaces behaviortree_ros2 behaviortree_cpp)
 target_link_libraries(bt_executor 
     behaviortree_ros2::behaviortree_ros2)
  

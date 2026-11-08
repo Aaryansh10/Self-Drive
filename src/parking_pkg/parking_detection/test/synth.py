@@ -47,7 +47,7 @@ def visible(P, pose, rmin=1.2, rmax=7.5, fov_deg=55):
 
 
 def drive_and_map(kind="isolated", x_end=14.0, step=0.3, seed=1, voxel_map=None, rmax=7.5, lateral=0.0):
-    from parking.slot_core import VoxelMap
+    from parking_detection.slot_core import VoxelMap
     rng = np.random.default_rng(seed)
     segs, gt = world(kind, rng)
     P = np.vstack([seg_points(a, b, rng=rng) for a, b in segs])

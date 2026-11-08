@@ -1,0 +1,11 @@
+# -1 chooses the nearest eligible slot.
+int32 slot_id -1
+---
+uint8 SUCCESS=0
+uint8 FAILED=1
+uint8 code
+string message
+---
+string status
+string phase
+float32 distance_remaining

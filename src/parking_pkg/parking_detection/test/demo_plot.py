@@ -3,7 +3,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(__file__), ".."), os.path.dirname(_
 import numpy as np
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from parking.slot_core import Params, VoxelMap, SlotTracker, extract_segments, find_slots, split_at_junctions
+from parking_detection.slot_core import Params, VoxelMap, SlotTracker, extract_segments, find_slots, split_at_junctions
 from synth import world, seg_points, visible
 
 rng = np.random.default_rng(3)

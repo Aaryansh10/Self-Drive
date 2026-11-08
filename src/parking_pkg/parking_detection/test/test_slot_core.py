@@ -2,7 +2,7 @@ import sys, os, time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 import numpy as np
-from parking.slot_core import Params, extract_segments, find_slots, SlotTracker
+from parking_detection.slot_core import Params, extract_segments, find_slots, SlotTracker
 from synth import drive_and_map
 
 

@@ -1,7 +1,7 @@
-# parking (slot detector v0.1)
+# parking_detection (slot detector v0.1)
 
-Build:   colcon build --packages-select parking && source install/setup.bash
-Run:     ros2 launch parking slot_detector.launch.py
+Build:   colcon build --packages-select parking_interfaces parking_detection && source install/setup.bash
+Run:     ros2 launch parking_detection slot_detector.launch.py
 Input:   default input_mode=map reads the team occupancy grid (set map_topic to your Map display's topic);
          input_mode=cloud accumulates /pc_whitelane itself (needs clean TF).
 RViz:    fixed frame `odom`; add MarkerArray /parking/markers and PointCloud2 /parking/map_points

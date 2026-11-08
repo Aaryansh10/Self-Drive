@@ -84,7 +84,10 @@ class LaneFollowing : public BT::StatefulActionNode {
     publish(true);
     return BT::NodeStatus::RUNNING;
   }
-  BT::NodeStatus onRunning() override { return BT::NodeStatus::RUNNING; }
+  BT::NodeStatus onRunning() override {
+    publish(true);  // Refresh the gate after a bridge restart or parking reset.
+    return BT::NodeStatus::RUNNING;
+  }
   void onHalted() override { publish(false); }
 
  private:

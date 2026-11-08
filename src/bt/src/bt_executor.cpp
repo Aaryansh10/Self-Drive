@@ -9,6 +9,7 @@
 #include "behaviortree_ros2/ros_node_params.hpp"
 #include "fusion_interfaces/msg/tracked_obstacle_array.hpp"
 #include "bt/nodes.hpp"
+#include "bt/parking_nodes.hpp"
 #include "bt/shared_state.hpp"
 #include "rclcpp/rclcpp.hpp"
 
@@ -107,7 +108,35 @@ int main(int argc, char** argv) {
     state->on_detections(dets);
   });
 
+  auto parking = std::make_shared<bt::ParkingState>();
+  const auto pull_in_action = node->declare_parameter<std::string>("pull_in_action", "/parking/pull_in");
+  parking->gate = node->create_publisher<std_msgs::msg::Bool>(
+      enable_topic, rclcpp::QoS(1).reliable().transient_local());
+  parking->subscription = node->create_subscription<std_msgs::msg::Bool>(
+      "/parking/available", 1, [parking](std_msgs::msg::Bool::ConstSharedPtr msg) {
+        parking->available = msg->data;
+        parking->received = std::chrono::steady_clock::now();
+        if (!msg->data && !parking->latched) parking->armed = true;
+      });
+  parking->safe_subscription = node->create_subscription<std_msgs::msg::Bool>(
+      "/parking/safe_to_reset", 1, [parking](std_msgs::msg::Bool::ConstSharedPtr msg) {
+        parking->safe_to_reset = msg->data;
+        parking->safe_received = std::chrono::steady_clock::now();
+      });
+  parking->reset = node->create_service<std_srvs::srv::Trigger>(
+      "/parking/reset", [parking](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+                                  std::shared_ptr<std_srvs::srv::Trigger::Response> response) {
+        response->success = !parking->active && parking->safe_to_reset &&
+            std::chrono::steady_clock::now() - parking->safe_received < std::chrono::seconds(1);
+        if (!response->success) { response->message = "Pull-in active or navigation cleanup is unconfirmed"; return; }
+        parking->latched = false;
+        parking->armed = false;
+        response->message = "Hold released; automatic parking rearms after eligible slots disappear";
+      });
   BT::BehaviorTreeFactory factory;
+  factory.registerNodeType<bt::ParkingRequested>("ParkingRequested", parking);
+  factory.registerNodeType<bt::PullIn>("PullIn", BT::RosNodeParams(node, pull_in_action), parking);
+  factory.registerNodeType<bt::ParkingHold>("ParkingHold");
   factory.registerNodeType<bt::DecideAction>("DecideAction", state);
   factory.registerNodeType<bt::StopRobot>("StopRobot");
   factory.registerNodeType<bt::LaneFollowing>("LaneFollowing", node, enable_topic);

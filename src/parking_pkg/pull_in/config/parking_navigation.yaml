@@ -1,0 +1,17 @@
+planner_server:
+  ros__parameters:
+    planner_plugins: [ParkingPlanner]
+    ParkingPlanner:
+      plugin: nav2_smac_planner/SmacPlannerHybrid
+      motion_model_for_search: DUBIN
+      # Tune to the actual steering limit before driving on hardware.
+      minimum_turning_radius: 1.5
+      tolerance: 0.1
+      allow_unknown: false
+      max_planning_time: 3.0
+      angle_quantization_bins: 72
+bt_navigator:
+  ros__parameters:
+    global_frame: odom
+    robot_base_frame: link_base
+    odom_topic: /odometry/local

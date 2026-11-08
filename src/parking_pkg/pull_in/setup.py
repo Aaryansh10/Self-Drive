@@ -1,8 +1,8 @@
 from setuptools import setup
-import os
 from glob import glob
+import os
 
-package_name = "parking"
+package_name = "pull_in"
 setup(
     name=package_name,
     version="0.1.0",
@@ -11,9 +11,9 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
         (os.path.join("share", package_name, "launch"), glob("launch/*.py")),
-        (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
+        (os.path.join("share", package_name, "config"), glob("config/*.yaml") + glob("config/*.xml")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    entry_points={"console_scripts": ["slot_detector = parking.slot_detector_node:main"]},
+    entry_points={"console_scripts": ["pull_in_server = pull_in.pull_in_server:main"]},
 )

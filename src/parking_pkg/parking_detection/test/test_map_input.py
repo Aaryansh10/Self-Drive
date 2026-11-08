@@ -2,7 +2,7 @@ import sys, os
 sys.path[:0] = [os.path.join(os.path.dirname(__file__), ".."), os.path.dirname(__file__)]
 import time
 import numpy as np
-from parking.slot_core import Params, grid_to_points, extract_segments, find_slots, thin_binary
+from parking_detection.slot_core import Params, grid_to_points, extract_segments, find_slots, thin_binary
 from synth import world
 from test_slot_core import match
 

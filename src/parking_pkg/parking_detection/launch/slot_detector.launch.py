@@ -5,8 +5,8 @@ import os
 
 
 def generate_launch_description():
-    cfg = os.path.join(get_package_share_directory("parking"), "config", "slot_detector.yaml")
+    cfg = os.path.join(get_package_share_directory("parking_detection"), "config", "slot_detector.yaml")
     return LaunchDescription([
-        Node(package="parking", executable="slot_detector", name="slot_detector",
+        Node(package="parking_detection", executable="slot_detector", name="slot_detector",
              parameters=[cfg, {"use_sim_time": True}], output="screen"),
     ])

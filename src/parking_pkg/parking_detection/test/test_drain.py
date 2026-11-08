@@ -1,7 +1,7 @@
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from collections import deque
-from parking.slot_core import drain_pending
+from parking_detection.slot_core import drain_pending
 
 class Msg:  # fake cloud
     def __init__(s, t): s.t = t

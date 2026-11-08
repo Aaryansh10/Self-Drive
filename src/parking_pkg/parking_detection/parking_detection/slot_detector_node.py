@@ -20,6 +20,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import Pose, PoseArray
 from nav_msgs.msg import OccupancyGrid
+from parking_interfaces.msg import ParkingSlot, ParkingSlotArray
 try:
     from map_msgs.msg import OccupancyGridUpdate
 except ImportError:  # pragma: no cover
@@ -36,7 +37,7 @@ from tf2_ros import (Buffer, ConnectivityException, ExtrapolationException, Look
                      TransformListener)
 from visualization_msgs.msg import Marker, MarkerArray
 
-from parking.slot_core import (Params, SlotTracker, VoxelMap, extract_segments,
+from parking_detection.slot_core import (Params, SlotTracker, VoxelMap, extract_segments,
                                apply_grid_update, drain_pending, find_slots, grid_to_points, merge_duplicates,
                                parse_xy, snap_corners, split_at_junctions, to_odom)
 
@@ -103,6 +104,7 @@ class SlotDetector(Node):
                                      callback_group=cb_in)
         # map mode: subscriptions are created lazily in on_timer, once the publisher exists,
         # with QoS copied from it (so a latched/transient-local map is received)
+        self.pub_typed = self.create_publisher(ParkingSlotArray, "/parking/tracked_slots", 5)
         self.pub_slots = self.create_publisher(PoseArray, "/parking/slots", 5)
         self.pub_info = self.create_publisher(Float32MultiArray, "/parking/slot_info", 5)
         self.pub_mk = self.create_publisher(MarkerArray, "/parking/markers", 5)
@@ -277,6 +279,8 @@ class SlotDetector(Node):
         good = [t for t in tracks if t.confidence >= minc]
         pa = PoseArray()
         pa.header.frame_id, pa.header.stamp = self.world, stamp
+        typed = ParkingSlotArray()
+        typed.header = pa.header
         info = Float32MultiArray()
         vals = []
         for t in good:
@@ -285,6 +289,9 @@ class SlotDetector(Node):
             pose.position.x, pose.position.y = float(s.center[0]), float(s.center[1])
             pose.orientation.z, pose.orientation.w = math.sin(s.yaw / 2), math.cos(s.yaw / 2)
             pa.poses.append(pose)
+            typed.slots.append(ParkingSlot(id=int(t.id), entrance=pose, width=float(s.width),
+                                           depth=float(s.depth), confidence=float(t.confidence),
+                                           back_seen=bool(s.back_seen)))
             vals += [float(t.id), float(s.width), float(s.depth), float(t.confidence),
                      float(s.back_seen), float(t.hits), float(t.locked)]
         info.data = vals
@@ -292,6 +299,7 @@ class SlotDetector(Node):
             self.get_logger().info(
                 "slots: " + ", ".join(f"#{t.id} c={t.confidence:.2f} {'U' if t.slot.back_seen else 'partial'}" for t in good),
                 throttle_duration_sec=2.0)
+        self.pub_typed.publish(typed)
         self.pub_slots.publish(pa)
         self.pub_info.publish(info)
         self.pub_mk.publish(self.markers(good, stamp))
