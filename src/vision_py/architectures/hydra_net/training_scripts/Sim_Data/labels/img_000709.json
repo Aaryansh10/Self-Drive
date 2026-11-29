@@ -1,0 +1,398 @@
+{
+  "version": "4.0.6",
+  "flags": {},
+  "checked": false,
+  "shapes": [
+    {
+      "label": "white_lane",
+      "score": null,
+      "points": [
+        [
+          959.0,
+          279.0
+        ],
+        [
+          900.0,
+          277.0
+        ],
+        [
+          105.0,
+          294.0
+        ],
+        [
+          69.0,
+          292.0
+        ],
+        [
+          0.0,
+          296.0
+        ],
+        [
+          0.0,
+          320.0
+        ],
+        [
+          959.0,
+          300.0
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "white_lane",
+      "score": null,
+      "points": [
+        [
+          44.956772334293944,
+          169.11815561959654
+        ],
+        [
+          0.7915567282321899,
+          166.4591029023747
+        ],
+        [
+          87.59894459102902,
+          166.72295514511876
+        ],
+        [
+          198.68073878627968,
+          165.13984168865437
+        ],
+        [
+          272.8232189973615,
+          164.8759894459103
+        ],
+        [
+          344.32717678100266,
+          164.8759894459103
+        ],
+        [
+          458.57519788918205,
+          164.61213720316624
+        ],
+        [
+          596.3060686015831,
+          163.82058047493405
+        ],
+        [
+          846.1741424802111,
+          163.29287598944592
+        ],
+        [
+          927.7044854881267,
+          162.7651715039578
+        ],
+        [
+          959.0,
+          162.0
+        ],
+        [
+          242.48021108179418,
+          168.83377308707125
+        ],
+        [
+          76.51715039577836,
+          169.36147757255938
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          10.8,
+          160.9
+        ],
+        [
+          33.14121037463977,
+          161.04899135446686
+        ],
+        [
+          49.8,
+          159.8
+        ],
+        [
+          96.8,
+          158.2
+        ],
+        [
+          103.2,
+          159.2
+        ],
+        [
+          70.0,
+          161.2
+        ],
+        [
+          26.3,
+          161.7
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          177.1,
+          159.8
+        ],
+        [
+          198.5,
+          159.1
+        ],
+        [
+          236.7,
+          158.0
+        ],
+        [
+          250.6,
+          158.4
+        ],
+        [
+          237.1,
+          159.6
+        ],
+        [
+          199.6,
+          160.4
+        ],
+        [
+          177.2,
+          159.9
+        ],
+        [
+          178.1,
+          161.2
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          322.9,
+          159.4
+        ],
+        [
+          342.5,
+          157.8
+        ],
+        [
+          366.3,
+          158.3
+        ],
+        [
+          385.3,
+          158.3
+        ],
+        [
+          378.2,
+          159.5
+        ],
+        [
+          331.1,
+          159.7
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          461.0,
+          158.3
+        ],
+        [
+          471.0,
+          157.6
+        ],
+        [
+          492.4,
+          157.9
+        ],
+        [
+          518.0,
+          157.6
+        ],
+        [
+          519.9,
+          158.1
+        ],
+        [
+          482.8,
+          159.0
+        ],
+        [
+          467.5,
+          158.4
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          596.4624808575804,
+          158.0398162327718
+        ],
+        [
+          631.3782542113323,
+          156.8147013782542
+        ],
+        [
+          651.1332312404288,
+          156.8147013782542
+        ],
+        [
+          645.4670750382849,
+          158.49923430321593
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          723.8744257274119,
+          156.9678407350689
+        ],
+        [
+          746.6921898928025,
+          156.6615620214395
+        ],
+        [
+          787.1209800918837,
+          156.6615620214395
+        ],
+        [
+          782.9862174578867,
+          158.34609494640122
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          861.2404287901991,
+          156.2021439509954
+        ],
+        [
+          904.1194486983155,
+          156.8147013782542
+        ],
+        [
+          903.5068912710567,
+          158.19295558958652
+        ],
+        [
+          863.5375191424196,
+          157.58039816232773
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "tyre",
+      "score": null,
+      "points": [
+        [
+          285.2,
+          153.5
+        ],
+        [
+          295.2,
+          153.5
+        ],
+        [
+          295.2,
+          158.1
+        ],
+        [
+          285.2,
+          158.1
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "img_000709.png",
+  "imageData": null,
+  "imageHeight": 544,
+  "imageWidth": 960,
+  "description": ""
+}

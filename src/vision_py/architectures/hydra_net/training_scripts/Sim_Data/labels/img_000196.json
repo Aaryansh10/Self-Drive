@@ -1,0 +1,151 @@
+{
+  "version": "4.0.6",
+  "flags": {},
+  "checked": false,
+  "shapes": [
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          0.0,
+          428.0
+        ],
+        [
+          0.0,
+          543.0
+        ],
+        [
+          403.0,
+          542.0
+        ],
+        [
+          410.0,
+          537.0
+        ],
+        [
+          412.0,
+          527.0
+        ],
+        [
+          412.0,
+          515.0
+        ],
+        [
+          419.0,
+          498.0
+        ],
+        [
+          423.0,
+          464.0
+        ],
+        [
+          422.0,
+          452.0
+        ],
+        [
+          425.0,
+          442.0
+        ],
+        [
+          423.0,
+          437.0
+        ],
+        [
+          415.0,
+          433.0
+        ],
+        [
+          369.0,
+          429.0
+        ],
+        [
+          304.0,
+          430.0
+        ],
+        [
+          102.0,
+          426.0
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "white_lane",
+      "score": null,
+      "points": [
+        [
+          0.0,
+          237.0
+        ],
+        [
+          0.0,
+          248.0
+        ],
+        [
+          959.0,
+          252.0
+        ],
+        [
+          959.0,
+          243.0
+        ],
+        [
+          948.0,
+          241.0
+        ],
+        [
+          942.0,
+          243.0
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "tyre",
+      "score": null,
+      "points": [
+        [
+          615.1131221719457,
+          286.2443438914027
+        ],
+        [
+          670.4977375565612,
+          286.2443438914027
+        ],
+        [
+          670.4977375565612,
+          324.6153846153846
+        ],
+        [
+          615.1131221719457,
+          324.6153846153846
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "img_000196.png",
+  "imageData": null,
+  "imageHeight": 544,
+  "imageWidth": 960,
+  "description": ""
+}

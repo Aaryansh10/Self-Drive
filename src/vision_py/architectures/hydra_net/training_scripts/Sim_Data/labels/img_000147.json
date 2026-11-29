@@ -1,0 +1,48 @@
+{
+  "version": "4.0.6",
+  "flags": {},
+  "checked": false,
+  "shapes": [
+    {
+      "label": "white_lane",
+      "score": null,
+      "points": [
+        [
+          0.0,
+          359.0
+        ],
+        [
+          0.0,
+          405.0
+        ],
+        [
+          871.0,
+          430.0
+        ],
+        [
+          959.0,
+          429.0
+        ],
+        [
+          959.0,
+          385.0
+        ],
+        [
+          943.0,
+          382.0
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "..\\raw\\img_000147.png",
+  "imageData": null,
+  "imageHeight": 544,
+  "imageWidth": 960
+}

@@ -1,0 +1,140 @@
+{
+  "version": "4.0.6",
+  "flags": {},
+  "checked": false,
+  "shapes": [
+    {
+      "label": "white_lane",
+      "score": null,
+      "points": [
+        [
+          959.0,
+          268.60869565217394
+        ],
+        [
+          1.0434782608696693,
+          207.39130434782618
+        ],
+        [
+          3.130434782608802,
+          200.43478260869574
+        ],
+        [
+          412.1739130434783,
+          224.08695652173915
+        ],
+        [
+          959.0,
+          259.0
+        ],
+        [
+          959.0,
+          270.0
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          414.26086956521743,
+          367.3913043478261
+        ],
+        [
+          385.7391304347827,
+          410.5217391304348
+        ],
+        [
+          23.30434782608706,
+          347.2173913043478
+        ],
+        [
+          99.13043478260877,
+          318.0
+        ],
+        [
+          414.9565217391305,
+          366.0000000000001
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "pothole",
+      "score": null,
+      "points": [
+        [
+          355.8378378378378,
+          245.91891891891893
+        ],
+        [
+          440.5945945945946,
+          245.91891891891893
+        ],
+        [
+          440.5945945945946,
+          275.972972972973
+        ],
+        [
+          355.8378378378378,
+          275.972972972973
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "barrel",
+      "score": null,
+      "points": [
+        [
+          440.5945945945946,
+          129.4864864864865
+        ],
+        [
+          492.91891891891896,
+          129.4864864864865
+        ],
+        [
+          492.91891891891896,
+          218.13513513513516
+        ],
+        [
+          440.5945945945946,
+          218.13513513513516
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "img_000013.png",
+  "imageData": null,
+  "imageHeight": 544,
+  "imageWidth": 960,
+  "description": ""
+}
