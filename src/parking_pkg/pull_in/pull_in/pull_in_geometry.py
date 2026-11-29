@@ -14,8 +14,9 @@ def inside_distance(width, depth, front, rear, half_width, clearance, xy_toleran
     margin = clearance + xy_tolerance
     if width < 2 * (side + margin):
         raise ValueError("slot too narrow for footprint and clearance")
-    minimum = rear + longitudinal_extra + margin
-    maximum = depth - front - longitudinal_extra - margin
+    # Outward-facing: front is nearest the mouth, rear nearest the back.
+    minimum = front + longitudinal_extra + margin
+    maximum = depth - rear - longitudinal_extra - margin
     if minimum > maximum:
         raise ValueError("slot too shallow for footprint and clearance")
     return minimum

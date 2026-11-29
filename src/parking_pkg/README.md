@@ -90,12 +90,12 @@ previous debug outputs remain available.
 
 `/parking/pull_in` (`parking_interfaces/action/PullIn`) freezes the selected
 geometry, waits for `/lane_follow/idle`, and sends two sequential
-`NavigateToPose` goals: entrance centre facing inward, then the fully-inside
-pose. Feedback has status `RUNNING` and a phase; the terminal result is `SUCCESS`
+`NavigateToPose` goals: entrance centre facing outward, then the fully-inside
+pose with the same outward heading (reverse entry). Feedback has status `RUNNING` and a phase; the terminal result is `SUCCESS`
 or `FAILED`. Cancellation propagates to Nav2. Final success requires fresh
 odometry showing stopped motion and TF showing arrival within pose tolerances.
 
-The final inset is based on the rear footprint extent, boundary clearance,
+The final inset is based on the front footprint extent, boundary clearance,
 position tolerance, and yaw tolerance. Width and depth must accommodate the
 entire footprint with those margins. Defaults match the current mapping
 footprint: front/rear 0.50 m, half-width 0.48 m, clearance 0.15 m, position
@@ -117,14 +117,14 @@ stack as usual. Do not also launch the old standalone slot detector. The parking
 launch adds a planner and navigator because `mapping.launch.py` supplies only
 the controller and velocity smoother. Use `start_navigation:=false` when those
 servers already exist; the existing planner must then provide `ParkingPlanner`
-and the controller must provide `FollowPath` / `goal_checker`.
+and the controller must provide `ParkingFollowPath` / `goal_checker`.
 
-The parking planner uses forward-only Dubins Hybrid-A* with a configurable
+The parking planner uses reverse-capable Reeds–Shepp Hybrid-A* with a configurable
 **1.5 m turning radius** in `pull_in/config/parking_navigation.yaml`. Set this to
 the vehicle's actual minimum turning radius before driving. It uses the mapping
 costmap's obstacle sources and footprint, with a rolling global window in odom.
-There are no spin/reverse recovery actions. The existing controller still
-controls speed and steering. The entrance may involve a brief stop before entry.
+There are no spin/reverse recovery actions. The dedicated `ParkingFollowPath` controller enables reversing at 0.3 m/s;
+lane following retains its forward-only `FollowPath` controller. The entrance may involve a brief stop before entry.
 
 After success **or failure**, the BT holds with lane following disabled. It does
 not retry or drive away automatically. Release the hold with:

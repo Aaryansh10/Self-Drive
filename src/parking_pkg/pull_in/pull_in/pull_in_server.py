@@ -108,6 +108,13 @@ class PullInServer(Node):
         yaw = math.atan2(2*q.w*q.z, 1-2*q.z*q.z)
         inside.pose.position.x += distance * math.cos(yaw)
         inside.pose.position.y += distance * math.sin(yaw)
+        # Offset positions inward first; vehicle headings face the open end.
+        outward_yaw = yaw + math.pi
+        for target in (entrance, inside):
+            target.pose.orientation.x = 0.0
+            target.pose.orientation.y = 0.0
+            target.pose.orientation.z = math.sin(outward_yaw / 2)
+            target.pose.orientation.w = math.cos(outward_yaw / 2)
         return entrance, inside
 
     def publish_ready(self):

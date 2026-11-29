@@ -1,6 +1,6 @@
 # pull_in
 
-Two-goal pull-in action server consuming `/parking/tracked_slots` from
+Two-goal reverse-in parking action server (front facing the open end) consuming `/parking/tracked_slots` from
 `parking_detection`. Shared messages and actions live in `parking_interfaces`.
 
 ```bash

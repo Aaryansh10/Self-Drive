@@ -10,7 +10,7 @@ controller_server:
 
     progress_checker_plugin: "progress_checker"
     goal_checker_plugins: ["goal_checker"]
-    controller_plugins: ["FollowPath"]
+    controller_plugins: ["FollowPath", "ParkingFollowPath"]
 
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker" 
@@ -51,6 +51,38 @@ controller_server:
       # --- Kinematic & Ackermann constraints ---
       use_rotate_to_heading: false        # False for Ackermann / non-holonomic robots
       allow_reversing: false
+      max_angular_accel: 3.0
+      max_linear_accel: 1.5
+
+    # Dedicated reverse-capable parking controller.
+    ParkingFollowPath:
+      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      desired_linear_vel: 0.3
+      lookahead_dist: 0.6
+      min_lookahead_dist: 0.3
+      max_lookahead_dist: 0.9
+      lookahead_time: 1.5
+      transform_tolerance: 0.2
+
+      # --- Lookahead scaling ---
+      use_velocity_scaled_lookahead_dist: true
+      min_approach_velocity: 0.05
+      approach_velocity_scaling_dist: 0.6
+
+
+      # --- Regulated velocity scaling ---
+      use_regulated_linear_velocity_scaling: true
+      use_cost_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 0.50
+      regulated_linear_scaling_min_speed: 0.2
+
+      # --- Collision detection ---
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+
+      # --- Kinematic & Ackermann constraints ---
+      use_rotate_to_heading: false        # False for Ackermann / non-holonomic robots
+      allow_reversing: true
       max_angular_accel: 3.0
       max_linear_accel: 1.5
 
