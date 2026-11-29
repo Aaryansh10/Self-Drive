@@ -324,8 +324,7 @@ int main(int argc, char **argv)
 #include <functional>
 #include <Eigen/Dense>
 #include "rclcpp/rclcpp.hpp"
-#include "sensor_msgs/msg/point_cloud2.hpp"
-#include "sensor_msgs/point_cloud2_iterator.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "geometry_msgs/msg/point_stamped.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
@@ -333,12 +332,11 @@ int main(int argc, char **argv)
 #include "tf2/exceptions.h"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
-#include "tf2_sensor_msgs/tf2_sensor_msgs.hpp"
 #include "vision_interfaces/msg/detection_array.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
 using det = vision_interfaces::msg::DetectionArray;
-using cl = sensor_msgs::msg::PointCloud2;
+using Grid = nav_msgs::msg::OccupancyGrid;
 using clk = std::chrono::steady_clock;
 
 // ------------------------------------------------------------------------------------------------
@@ -352,8 +350,8 @@ class InLaneFilter : public rclcpp::Node {
         //parameters
         std::string in_topic = declare_parameter<std::string>("input_topic", "detections_depth");
         std::string out_topic = declare_parameter<std::string>("output_topic", "detections_lane");
-        std::string white_topic = declare_parameter<std::string>("white_lane_topic", "pc_whitelane");
-        std::string yellow_topic = declare_parameter<std::string>("yellow_lane_topic", "pc_yellowlane");
+        std::string white_topic = declare_parameter<std::string>("white_lane_topic", "/lane_map/white");
+        std::string yellow_topic = declare_parameter<std::string>("yellow_lane_topic", "/lane_map/yellow");
         ground_frame = declare_parameter<std::string>("ground_frame", "link_base");
         max_lane_width = declare_parameter<double>("max_lane_width", 4.2);
         min_lane_width = declare_parameter<double>("min_lane_width", 3.2);
@@ -374,8 +372,8 @@ class InLaneFilter : public rclcpp::Node {
         debug_bins = declare_parameter<bool>("debug_bins", true);
 
         //publishers and subscribers
-        white_sub = this->create_subscription<cl>(white_topic, rclcpp::SensorDataQoS(), std::bind(&InLaneFilter::white_callback, this, std::placeholders::_1));
-        yellow_sub = this->create_subscription<cl>(yellow_topic, rclcpp::SensorDataQoS(), std::bind(&InLaneFilter::yellow_callback, this, std::placeholders::_1));
+        white_sub = this->create_subscription<Grid>(white_topic, rclcpp::QoS(1).reliable().transient_local(), std::bind(&InLaneFilter::white_callback, this, std::placeholders::_1));
+        yellow_sub = this->create_subscription<Grid>(yellow_topic, rclcpp::QoS(1).reliable().transient_local(), std::bind(&InLaneFilter::yellow_callback, this, std::placeholders::_1));
         detection_subscription = this->create_subscription<det>(in_topic, rclcpp::SensorDataQoS(), std::bind(&InLaneFilter::detection_callback, this, std::placeholders::_1));
         publisher = this->create_publisher<det>(out_topic, 10);
         marker_pub = this->create_publisher<visualization_msgs::msg::MarkerArray>("in_lane_filter_markers", 10);
@@ -404,7 +402,9 @@ class InLaneFilter : public rclcpp::Node {
         double y_near = 0;   
     };
 
-    struct LaneCloud {
+    struct LaneMap {
+        std::vector<geometry_msgs::msg::Point> cells;
+        std::string frame;
         Curve curve;
         rclcpp::Time stamp{0, 0, RCL_ROS_TIME};
         bool valid = false;
@@ -423,7 +423,7 @@ class InLaneFilter : public rclcpp::Node {
     double track_tol;
     int min_bin_points;
     bool in_lane_unknown, require_bracket;
-    LaneCloud white, yellow;
+    LaneMap white, yellow;
 
     bool debug = true, debug_bins = true;
     double debug_period = 0.5;
@@ -432,7 +432,7 @@ class InLaneFilter : public rclcpp::Node {
     unsigned long long published = 0, published_prev = 0;
     rclcpp::TimerBase::SharedPtr heartbeat_timer;
 
-    rclcpp::Subscription<cl>::SharedPtr white_sub, yellow_sub;
+    rclcpp::Subscription<Grid>::SharedPtr white_sub, yellow_sub;
     rclcpp::Subscription<det>::SharedPtr detection_subscription;
     rclcpp::Publisher<det>::SharedPtr publisher;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub;
@@ -472,9 +472,9 @@ class InLaneFilter : public rclcpp::Node {
         published_prev = published;
     }
 
-    void log_lane(const char *name, const LaneCloud &lane, const rclcpp::Time &now, bool is_fresh) const {
+    void log_lane(const char *name, const LaneMap &lane, const rclcpp::Time &now, bool is_fresh) const {
         if (lane.stamp.nanoseconds() == 0) {
-            RCLCPP_INFO(get_logger(), "[DET] lane %s: NEVER RECEIVED a cloud (fresh=0)", name);
+            RCLCPP_INFO(get_logger(), "[DET] lane %s: NEVER RECEIVED a map (fresh=0)", name);
             return;
         }
         const double age = (now - lane.stamp).seconds();
@@ -537,12 +537,12 @@ class InLaneFilter : public rclcpp::Node {
         }
     }
 
-    void white_callback(const cl::SharedPtr msg) {
-        update(white, msg, "white", white_stats, dbg_white_t);
+    void white_callback(const Grid::SharedPtr msg) {
+        update(white, msg, white_stats);
     }
 
-    void yellow_callback(const cl::SharedPtr msg) {
-        update(yellow, msg, "yellow", yellow_stats, dbg_yellow_t);
+    void yellow_callback(const Grid::SharedPtr msg) {
+        update(yellow, msg, yellow_stats);
     }
 
     Curve fit_curve(const std::vector<P2> &pts, const char *name, bool dbg) const {
@@ -629,49 +629,70 @@ class InLaneFilter : public rclcpp::Node {
         return cv;
     }
 
-    void update(LaneCloud &lane, const cl::ConstSharedPtr &cloud, const char *name, Stats &st, clk::time_point &dbg_t) {
+    void update(LaneMap &lane, const Grid::ConstSharedPtr &grid, Stats &st) {
         st.n++;
         st.last = clk::now();
         st.any = true;
-        const bool dbg = due(dbg_t);
-
-        geometry_msgs::msg::TransformStamped tf;
-        try{
-            tf = tf_buffer.lookupTransform(ground_frame, cloud->header.frame_id, tf2::TimePointZero);
-        }
-        catch (const tf2::TransformException &e) {
-            RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000,
-                "[CLOUD %s] Lookup transform %s<-%s FAILED: %s", name, ground_frame.c_str(), cloud->header.frame_id.c_str(), e.what());
+        lane.valid = false;
+        lane.curve = Curve{};
+        lane.cells.clear();
+        lane.frame = grid->header.frame_id;
+        lane.stamp = rclcpp::Time(grid->header.stamp);
+        const auto &info = grid->info;
+        if (lane.frame.empty() || !std::isfinite(info.resolution) || info.resolution <= 0 ||
+            info.width == 0 || info.height == 0 ||
+            grid->data.size() != static_cast<size_t>(info.width) * info.height) {
+            RCLCPP_WARN(get_logger(), "Invalid lane occupancy grid");
             return;
         }
 
-        cl tc;
-        tf2::doTransform(*cloud, tc, tf);
-
-        std::vector<P2> pts;
-        pts.reserve(static_cast<size_t>(tc.width) * tc.height);
-        sensor_msgs::PointCloud2ConstIterator<float> ix(tc,"x");
-        sensor_msgs::PointCloud2ConstIterator<float> iy(tc,"y");
-        sensor_msgs::PointCloud2ConstIterator<float> iz(tc,"z");
-
-        for (; ix != ix.end(); ++ix, ++iy, ++iz) {
-            if (!std::isfinite(*ix) || !std::isfinite(*iy) || !std::isfinite(*iz))
-                continue;
-            pts.push_back({*ix, *iy});
+        // Occupied cell centres, including the grid origin's translation and rotation.
+        // mapping_cpp publishes -1 = unknown, 0 = background, 100 = lane.
+        geometry_msgs::msg::TransformStamped origin;
+        origin.transform.translation.x = info.origin.position.x;
+        origin.transform.translation.y = info.origin.position.y;
+        origin.transform.translation.z = info.origin.position.z;
+        origin.transform.rotation = info.origin.orientation;
+        for (size_t i = 0; i < grid->data.size(); ++i) {
+            if (grid->data[i] != 100) continue;
+            geometry_msgs::msg::PointStamped cell, mapped;
+            cell.point.x = (i % info.width + 0.5) * info.resolution;
+            cell.point.y = (i / info.width + 0.5) * info.resolution;
+            tf2::doTransform(cell, mapped, origin);
+            if (std::isfinite(mapped.point.x) && std::isfinite(mapped.point.y) &&
+                std::isfinite(mapped.point.z)) lane.cells.push_back(mapped.point);
         }
+    }
 
+    void fit_map(LaneMap &lane, const builtin_interfaces::msg::Time &stamp,
+                 const char *name, Stats &st, clk::time_point &dbg_t) {
         const bool was_valid = lane.valid;
-        lane.curve = fit_curve(pts, name, dbg);
-        lane.stamp = rclcpp::Time(cloud->header.stamp);
-        lane.valid = lane.curve.ok;
+        lane.valid = false;
+        lane.curve = Curve{};
+        if (lane.cells.empty() ||
+            std::fabs((rclcpp::Time(stamp) - lane.stamp).seconds()) > lane_max_age) return;
 
+        // Reproject the accumulated map for every detection: the bot may have moved
+        // since the map was published. Both lanes and obstacles use this timestamp.
+        geometry_msgs::msg::TransformStamped tf;
+        if (!lookup(ground_frame, lane.frame, stamp, tf)) return;
+        std::vector<P2> pts;
+        pts.reserve(lane.cells.size());
+        for (const auto &cell : lane.cells) {
+            geometry_msgs::msg::PointStamped source, target;
+            source.point = cell;
+            tf2::doTransform(source, target, tf);
+            pts.push_back({static_cast<float>(target.point.x), static_cast<float>(target.point.y)});
+        }
+        lane.curve = fit_curve(pts, name, due(dbg_t));
+        lane.valid = lane.curve.ok;
         if (!lane.valid) {
             st.fit_fail++;
             if (was_valid) st.flips++;
         }
     }
 
-    bool fresh(const LaneCloud &lane, const rclcpp::Time &now) const {
+    bool fresh(const LaneMap &lane, const rclcpp::Time &now) const {
         return lane.valid && std::fabs((now - lane.stamp).seconds()) <= lane_max_age;
     }
 
@@ -796,12 +817,14 @@ class InLaneFilter : public rclcpp::Node {
 
         det output = *msg;
         const rclcpp::Time now(msg->header.stamp);
+        fit_map(white, msg->header.stamp, "white", white_stats, dbg_white_t);
+        fit_map(yellow, msg->header.stamp, "yellow", yellow_stats, dbg_yellow_t);
         const bool white_fresh = fresh(white, now);
         const bool yellow_fresh = fresh(yellow, now);
         const bool lanes_ok = white_fresh || yellow_fresh;
 
         if(lanes_ok == false) {
-            RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000, "Lane cloud missing");
+            RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000, "Lane map missing, stale, or unusable");
         }
 
         bool have_tf = false;

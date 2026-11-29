@@ -14,6 +14,7 @@ find_package(tf2_sensor_msgs REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)    
 find_package(geometry_msgs REQUIRED)        
 find_package(sensor_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(vision_interfaces REQUIRED)
 find_package(fusion_interfaces REQUIRED)    
 find_package(Eigen3 REQUIRED)
@@ -43,13 +44,14 @@ ament_target_dependencies(in_lane_filter
   rclcpp
   tf2
   tf2_ros
-  tf2_sensor_msgs
   tf2_geometry_msgs
   geometry_msgs
-  sensor_msgs
+  nav_msgs
   vision_interfaces
   visualization_msgs
 )
+
+target_link_libraries(in_lane_filter Eigen3::Eigen)
 
 add_executable(obstacle_memory src/obstacle_memory.cpp)
 ament_target_dependencies(obstacle_memory

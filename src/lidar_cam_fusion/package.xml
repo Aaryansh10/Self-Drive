@@ -17,6 +17,7 @@
 <depend>tf2_geometry_msgs</depend>
 <depend>geometry_msgs</depend>
 <depend>sensor_msgs</depend>
+<depend>nav_msgs</depend>
 <depend>vision_interfaces</depend>
 <depend>fusion_interfaces</depend>
 <depend>eigen</depend>
