@@ -1,0 +1,227 @@
+{
+  "version": "4.0.6",
+  "flags": {},
+  "checked": false,
+  "shapes": [
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          3.130434782608802,
+          449.4782608695653
+        ],
+        [
+          238.26086956521743,
+          397.99999999999994
+        ],
+        [
+          214.608695652174,
+          468.2608695652175
+        ],
+        [
+          0.0,
+          524.0
+        ],
+        [
+          3.130434782608802,
+          450.8695652173914
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "line",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "yellow_lane",
+      "score": null,
+      "points": [
+        [
+          753.7391304347826,
+          299.2173913043478
+        ],
+        [
+          799.6521739130436,
+          319.39130434782606
+        ],
+        [
+          958.2608695652174,
+          282.5217391304348
+        ],
+        [
+          958.2608695652174,
+          272.7826086956522
+        ],
+        [
+          921.3913043478262,
+          263.0434782608696
+        ],
+        [
+          752.3478260869566,
+          298.52173913043475
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "white_lane",
+      "score": null,
+      "points": [
+        [
+          1.0434782608696693,
+          265.82608695652175
+        ],
+        [
+          959.0,
+          183.0
+        ],
+        [
+          0.0,
+          274.0
+        ],
+        [
+          0.34782608695662987,
+          267.2173913043478
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "barrel",
+      "score": null,
+      "points": [
+        [
+          227.43682310469313,
+          129.72563176895312
+        ],
+        [
+          295.884476534296,
+          129.72563176895312
+        ],
+        [
+          295.884476534296,
+          232.5415162454874
+        ],
+        [
+          227.43682310469313,
+          232.5415162454874
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "barrel",
+      "score": null,
+      "points": [
+        [
+          8.125,
+          127.46323529411765
+        ],
+        [
+          43.56617647058823,
+          127.46323529411765
+        ],
+        [
+          43.56617647058823,
+          162.46323529411762
+        ],
+        [
+          8.125,
+          162.46323529411762
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "barrel",
+      "score": null,
+      "points": [
+        [
+          46.507352941176464,
+          127.46323529411765
+        ],
+        [
+          77.38970588235294,
+          127.46323529411765
+        ],
+        [
+          77.38970588235294,
+          159.0808823529412
+        ],
+        [
+          46.507352941176464,
+          159.0808823529412
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "pothole",
+      "score": null,
+      "points": [
+        [
+          107.4774774774775,
+          273.38138138138146
+        ],
+        [
+          241.05105105105113,
+          273.38138138138146
+        ],
+        [
+          241.05105105105113,
+          319.7477477477478
+        ],
+        [
+          107.4774774774775,
+          319.7477477477478
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "img_000012.png",
+  "imageData": null,
+  "imageHeight": 544,
+  "imageWidth": 960,
+  "description": ""
+}

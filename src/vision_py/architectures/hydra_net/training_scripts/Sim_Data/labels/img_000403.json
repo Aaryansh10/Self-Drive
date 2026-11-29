@@ -1,0 +1,78 @@
+{
+  "version": "4.0.6",
+  "flags": {},
+  "checked": false,
+  "shapes": [
+    {
+      "label": "white_lane",
+      "score": null,
+      "points": [
+        [
+          900.0,
+          162.0
+        ],
+        [
+          882.0,
+          163.0
+        ],
+        [
+          777.0,
+          190.0
+        ],
+        [
+          12.0,
+          403.0
+        ],
+        [
+          0.0,
+          408.0
+        ],
+        [
+          0.0,
+          445.0
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "polygon",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    },
+    {
+      "label": "tyre",
+      "score": null,
+      "points": [
+        [
+          730.0154083204931,
+          283.26348228043145
+        ],
+        [
+          791.6486902927581,
+          283.26348228043145
+        ],
+        [
+          791.6486902927581,
+          317.40832049306624
+        ],
+        [
+          730.0154083204931,
+          317.40832049306624
+        ]
+      ],
+      "group_id": null,
+      "description": "",
+      "difficult": false,
+      "shape_type": "rectangle",
+      "flags": {},
+      "attributes": {},
+      "kie_linking": []
+    }
+  ],
+  "imagePath": "img_000403.png",
+  "imageData": null,
+  "imageHeight": 544,
+  "imageWidth": 960,
+  "description": ""
+}
