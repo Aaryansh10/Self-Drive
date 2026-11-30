@@ -9,10 +9,16 @@ pull_in_server:
     robot_rear: 0.50
     robot_half_width: 0.48
     clearance: 0.15
-    xy_tolerance: 0.2
-    yaw_tolerance: 0.1
+    xy_tolerance: 0.08
+    yaw_tolerance: 0.08
     odom_topic: /odometry/local
-    navigate_action: navigate_to_pose
+    follow_action: /parking/follow_path
+    costmap_topic: /local_costmap/costmap
+    costmap_timeout: 1.0
+    minimum_turning_radius: 1.5
+    approach_corridor_width: 3.0
+    path_spacing: 0.03
+    max_tracking_error: 0.20
     handoff_timeout: 10.0
     stage_timeout: 90.0
     stop_timeout: 5.0

@@ -9,6 +9,7 @@ import pytest
 pytest.importorskip('nav2_msgs')
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped
+from nav_msgs.msg import Path
 from parking_interfaces.action import PullIn
 from pull_in.pull_in_server import PullInServer
 
@@ -31,7 +32,9 @@ def server(statuses):
     pose.pose.orientation.w = 1.0
     stamp = pose.header.stamp
     fake = NS(lock=threading.Lock(), busy=True, gate=Mock(), feedback=Mock(),
-              select=Mock(return_value=(pose, pose)), nav=Mock(),
+              select=Mock(return_value=(pose, pose, NS())), nav=Mock(),
+              make_path=Mock(return_value=Path()), monitor=Mock(), heartbeat=Mock(), lease_live=False,
+              wait_stopped=Mock(),
               idle=True, idle_time=float('inf'), odom=NS(twist=NS(twist=NS(
                   linear=NS(x=0, y=0), angular=NS(z=0)))), odom_time=time.monotonic(),
               tf=Mock(), get_logger=lambda: Mock(),
@@ -50,16 +53,21 @@ def server(statuses):
     return fake, goal, handles
 
 
-def test_both_goals_required_for_success():
-    fake, goal, _ = server([GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_SUCCEEDED])
+def test_one_finite_path_required_for_success():
+    fake, goal, _ = server([GoalStatus.STATUS_SUCCEEDED])
     result = PullInServer.execute(fake, goal)
     assert result.code == PullIn.Result.SUCCESS
-    assert fake.nav.send_goal_async.call_count == 2
+    assert fake.nav.send_goal_async.call_count == 1
+    sent = fake.nav.send_goal_async.call_args.args[0]
+    assert sent.controller_id == "ParkingFollowPath"
+    assert sent.goal_checker_id == "parking_goal_checker"
+    assert not fake.lease_live
+    assert fake.wait_stopped.call_count == 2
     goal.succeed.assert_called_once()
     assert not fake.busy
 
 
-def test_entrance_failure_never_sends_inside_goal():
+def test_path_failure_never_retries_or_reports_success():
     fake, goal, _ = server([GoalStatus.STATUS_ABORTED])
     result = PullInServer.execute(fake, goal)
     assert result.code == PullIn.Result.FAILED
@@ -67,11 +75,21 @@ def test_entrance_failure_never_sends_inside_goal():
     goal.abort.assert_called_once()
 
 
-def test_inside_failure_never_reports_parked():
-    fake, goal, _ = server([GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_ABORTED])
+def test_tracking_violation_cancels_path():
+    fake, goal, handles = server([GoalStatus.STATUS_SUCCEEDED])
+    fake.monitor.side_effect = [None, RuntimeError('parking endpoint overshoot; canceling')]
     result = PullInServer.execute(fake, goal)
     assert result.code == PullIn.Result.FAILED
+    assert 'overshoot' in result.message
+    handles[0].cancel_goal_async.assert_called_once()
     goal.succeed.assert_not_called()
+
+
+def test_geometry_failure_never_sends_path():
+    fake, goal, _ = server([])
+    fake.make_path.side_effect = ValueError('no bounded forward path')
+    assert PullInServer.execute(fake, goal).code == PullIn.Result.FAILED
+    fake.nav.send_goal_async.assert_not_called()
 
 
 def test_handoff_failure_never_sends_nav_goal():
@@ -109,7 +127,7 @@ def test_late_goal_response_is_canceled_and_reset_remains_blocked():
 
 
 def test_stopped_outside_goal_tolerance_is_failure():
-    fake, goal, _ = server([GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_SUCCEEDED])
+    fake, goal, _ = server([GoalStatus.STATUS_SUCCEEDED])
     fake.tf.lookup_transform.return_value.transform.translation.x = 0.4
     assert PullInServer.execute(fake, goal).code == PullIn.Result.FAILED
     goal.succeed.assert_not_called()
@@ -159,3 +177,59 @@ def test_large_or_partial_slots_do_not_trigger():
     fake = selection_server([slot(1, 6.2, 1), slot(2, 3., 2, False)])
     with pytest.raises(ValueError, match='no complete'):
         PullInServer.select(fake)
+
+@pytest.mark.parametrize('position,message', [((1.01,0.,0.),'overshoot'),
+                                               ((.5,.3,0.),'tracking error')])
+def test_runtime_monitor_rejects_overshoot_and_deviation(position,message):
+    from pull_in.parking_path import generate_path
+    start=(-3.,0.,0.); target=((0.,0.,0.),3.3,4.); dimensions=(.5,.5,.48)
+    samples=generate_path(start,target,.9,dimensions)
+    values={'max_tracking_error':.2,'xy_tolerance':.08,'clearance':.15,'approach_corridor_width':3.}
+    fake=NS(maneuver=(samples,target,start,[],dimensions),robot_pose=lambda:position,p=values.__getitem__)
+    with pytest.raises(RuntimeError,match=message):
+        PullInServer.monitor(fake)
+
+
+def test_runtime_monitor_rejects_new_obstacle():
+    from pull_in.parking_path import generate_path
+    start=(-3.,0.,0.); target=((0.,0.,0.),3.3,4.); dimensions=(.5,.5,.48)
+    samples=generate_path(start,target,.9,dimensions)
+    values={'max_tracking_error':.2,'xy_tolerance':.08,'clearance':.15,'approach_corridor_width':3.}
+    grid=(.1,120,120,(-6.,-6.,0.),[100]*14400)
+    fake=NS(maneuver=(samples,target,start,[],dimensions),robot_pose=lambda:(.5,0.,0.),
+            p=values.__getitem__,grid=lambda:grid)
+    with pytest.raises(RuntimeError,match='encounters obstacle'):
+        PullInServer.monitor(fake)
+
+
+def test_stale_costmap_is_rejected():
+    fake=NS(costmap=NS(),costmap_time=time.monotonic()-2.,p=lambda _:1.)
+    with pytest.raises(RuntimeError,match='no fresh local costmap'):
+        PullInServer.grid(fake)
+
+
+def test_stopped_requires_fresh_odometry_and_low_speed():
+    from nav_msgs.msg import Odometry
+    odom=Odometry();odom.header.stamp.sec=10
+    values={'stopped_speed':.03,'stopped_yaw_rate':.03}
+    fake=NS(odom=odom,odom_time=time.monotonic(),p=values.__getitem__,
+            get_clock=lambda:NS(now=lambda:NS(nanoseconds=10_000_000_000)))
+    assert PullInServer.is_stopped(fake)
+    odom.twist.twist.linear.x=.1
+    assert not PullInServer.is_stopped(fake)
+    odom.twist.twist.linear.x=0.
+    odom.header.stamp.sec=8
+    assert not PullInServer.is_stopped(fake)
+
+
+def test_availability_requires_feasible_path_and_does_not_replace_active_maneuver():
+    fake=NS(busy=False,safe=Mock(),ready=Mock(),is_stopped=lambda:True,
+            select=Mock(return_value=(NS(),NS(),NS())),
+            make_path=Mock(side_effect=ValueError('turn cannot fit')),get_logger=lambda:Mock())
+    PullInServer.publish_ready(fake)
+    assert not fake.ready.publish.call_args.args[0].data
+    assert fake.make_path.call_args.kwargs=={'publish':False}
+    fake.busy=True;fake.make_path.reset_mock()
+    PullInServer.publish_ready(fake)
+    fake.make_path.assert_not_called()
+    assert not fake.safe.publish.call_args.args[0].data

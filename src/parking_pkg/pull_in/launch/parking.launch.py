@@ -17,14 +17,13 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('start_detector', default_value='true'),
-        DeclareLaunchArgument('start_navigation', default_value='true',
-                              description='False when planner_server and bt_navigator are already running'),
+        DeclareLaunchArgument('start_navigation', default_value='false',
+                              description='Optional legacy Nav2 pose navigator; bounded parking does not use it'),
         Node(package='parking_detection', executable='slot_detector', name='slot_detector', output='screen',
              condition=IfCondition(LaunchConfiguration('start_detector')),
              parameters=[os.path.join(detector_share, 'config', 'slot_detector.yaml'), {'use_sim_time': sim}]),
         Node(package='pull_in', executable='pull_in_server', name='pull_in_server', output='screen',
-             parameters=[os.path.join(share, 'config', 'pull_in.yaml'), {'use_sim_time': sim,
-                         'behavior_tree': os.path.join(share, 'config', 'parking_navigation.xml')}]),
+             parameters=[os.path.join(share, 'config', 'pull_in.yaml'), {'use_sim_time': sim}]),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(
             os.path.join(share, 'launch', 'parking_navigation.launch.py')),
             condition=IfCondition(LaunchConfiguration('start_navigation')),

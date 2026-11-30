@@ -2,7 +2,7 @@
   <BehaviorTree ID="MainTree">
     <Sequence>
       <ComputePathToPose goal="{goal}" path="{path}" planner_id="ParkingPlanner"/>
-      <FollowPath path="{path}" controller_id="ParkingFollowPath" goal_checker_id="goal_checker"/>
+      <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="goal_checker"/>
     </Sequence>
   </BehaviorTree>
 </root>

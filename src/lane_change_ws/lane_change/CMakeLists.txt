@@ -6,6 +6,8 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(mapping_cpp REQUIRED)
+find_package(nav2_msgs REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -18,7 +20,7 @@ add_executable(lane_change_server src/lane_change_server.cpp)
 ament_target_dependencies(lane_change_server rclcpp rclcpp_action std_msgs lane_change_interfaces)
 
 add_executable(lane_path_mux src/lane_path_mux.cpp)
-ament_target_dependencies(lane_path_mux rclcpp
+ament_target_dependencies(lane_path_mux rclcpp rclcpp_action mapping_cpp nav2_msgs
   nav_msgs
   geometry_msgs
   std_msgs

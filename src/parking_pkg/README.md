@@ -84,47 +84,91 @@ The combined `pull_in/parking.launch.py` starts both packages; use
 
 The BT automatically parks in the nearest **complete U-shaped slot with width
 at most 4.0 m**, sufficient confidence, and room for the whole robot. Partial
-slots and the larger approximately 6.2 m slot are ignored. The detector publishes
+slots and the larger approximately 6.2 m slot are ignored. Availability also
+requires a feasible bounded path from the current pose and a fresh costmap;
+the BT does not latch merely because a distant slot is visible. The detector publishes
 `/parking/tracked_slots` with pose and metadata in one stamped message; its
 previous debug outputs remain available.
 
 `/parking/pull_in` (`parking_interfaces/action/PullIn`) freezes the selected
-geometry, waits for `/lane_follow/idle`, and sends two sequential
-`NavigateToPose` goals: entrance centre facing outward, then the fully-inside
-pose with the same outward heading (reverse entry). Feedback has status `RUNNING` and a phase; the terminal result is `SUCCESS`
-or `FAILED`. Cancellation propagates to Nav2. Final success requires fresh
-odometry showing stopped motion and TF showing arrival within pose tolerances.
+slot, disables lane following, and waits for the path bridge to become idle.
+It generates one forward-only path: a bounded curved approach aligned with
+the slot, followed by a straight segment ending fully inside the selected slot.
+The front faces into the slot. There is no global route search or reverse entry.
 
-The final inset is based on the front footprint extent, boundary clearance,
-position tolerance, and yaw tolerance. Width and depth must accommodate the
-entire footprint with those margins. Defaults match the current mapping
-footprint: front/rear 0.50 m, half-width 0.48 m, clearance 0.15 m, position
-allowance 0.20 m and yaw allowance 0.10 rad. Keep these parameters synchronized
-with the actual robot and controller goal checker. Detection is geometric;
-Nav2 obstacle sources must still cover obstacles inside and approaching the slot.
+Every sampled footprint is checked against the approach corridor, target slot,
+other detected slots (including large parallel-parking spaces), and a fresh
+local costmap. Unknown and out-of-map cells are rejected. The approach is
+monotone toward the mouth and cannot loop through neighbouring spaces. If the
+configured turn cannot fit from the current pose, the maneuver fails without
+sending a driving goal. Detection uncertainty still requires simulation tuning.
 
-Build in your normal ROS environment with the existing BT and Nav2 dependencies:
+The finite path travels as a `nav2_msgs/action/FollowPath` goal:
+
+```
+pull_in_server -> /parking/follow_path (lane_path_mux)
+               -> /parking/execute_path (path_bridge)
+               -> /follow_path (Nav2 controller)
+```
+
+The mux blocks lane output while parking; the bridge sends exactly one parking
+goal and relays feedback, cancellation and the terminal result. Both keep lane
+traffic held after parking until explicitly released. A missing parking-server
+heartbeat cancels the maneuver. `/parking/path` is the frozen visualization path
+in `odom`; it is not the lane topic `/path/selected_centerline` or Nav2 `/plan`.
+
+A dedicated forward-only `ParkingFollowPath` controller uses a 0.20 m/s desired
+speed and short lookahead. Its `parking_goal_checker` tolerances match
+`pull_in/config/pull_in.yaml` (0.08 m, 0.08 rad). Lane controller tuning is unchanged. The shared progress checker now requires
+0.10 m progress per 6 s, so a slow parking approach is not falsely aborted.
+During execution the server checks fresh TF/costmap data, path tracking,
+footprint boundaries and endpoint overshoot. Violations cancel the action.
+Success additionally requires stopped odometry and the actual final pose within
+tolerance; a controller success alone is insufficient.
+
+The final inset accounts for the rear footprint, boundary clearance, position
+and yaw tolerances. Defaults use front/rear 0.50 m and half-width 0.48 m. Keep
+these dimensions synchronized with the controller footprint. Tune the **1.5 m
+minimum turning radius** and **3.0 m approach corridor width** to the actual
+vehicle and aisle before driving. Detected line boundaries and physical obstacles
+remain enforced; do not disable costmap collision checking to force a path.
+
+Build in your normal ROS environment:
 
 ```bash
-colcon build --packages-select parking_interfaces parking_detection pull_in mapping_cpp bt
+colcon build --packages-select parking_interfaces parking_detection pull_in mapping_cpp lane_change bt
 source install/setup.bash
+```
+
+Run the usual simulation/hardware, vision, mapping_node, TF and odometry first.
+The detector reads `/lane_map/white`; the parking server requires fresh full
+`/local_costmap/costmap` messages in `odom`. The mapping config enables
+`always_send_full_costmap`. Then run these in separate sourced terminals:
+
+```bash
+ros2 launch mapping_cpp mapping.launch.py use_sim_time:=true
+ros2 launch lane_change lane_system.launch.py use_sim_time:=true
+ros2 run mapping_cpp path_bridge --ros-args -p use_sim_time:=true
 ros2 launch pull_in parking.launch.py use_sim_time:=true
 ros2 launch bt bt.launch.py use_sim_time:=true
 ```
 
-Run the existing mapping/controller, path bridge, perception, TF, and odometry
-stack as usual. Do not also launch the old standalone slot detector. The parking
-launch adds a planner and navigator because `mapping.launch.py` supplies only
-the controller and velocity smoother. Use `start_navigation:=false` when those
-servers already exist; the existing planner must then provide `ParkingPlanner`
-and the controller must provide `ParkingFollowPath` / `goal_checker`.
+Do not duplicate nodes already running. `parking.launch.py` starts detection and
+the pull-in server. `start_detector:=false` uses an existing detector. The legacy
+planner/navigator launch is now off by default (`start_navigation:=false`);
+bounded parking does not use `NavigateToPose`, `ParkingPlanner`, or a Nav2
+navigation tree. Restart the mapping controller, mux, bridge, pull-in server and
+BT after rebuilding. Use `use_sim_time:=false` consistently on hardware.
 
-The parking planner uses reverse-capable Reeds–Shepp Hybrid-A* with a configurable
-**1.5 m turning radius** in `pull_in/config/parking_navigation.yaml`. Set this to
-the vehicle's actual minimum turning radius before driving. It uses the mapping
-costmap's obstacle sources and footprint, with a rolling global window in odom.
-There are no spin/reverse recovery actions. The dedicated `ParkingFollowPath` controller enables reversing at 0.3 m/s;
-lane following retains its forward-only `FollowPath` controller. The entrance may involve a brief stop before entry.
+For a manual simulation test, leave the main BT stopped, keep the mux and bridge
+running, then send:
+
+```bash
+ros2 action send_goal /parking/pull_in parking_interfaces/action/PullIn '{slot_id: -1}' --feedback
+```
+
+Inspect `/parking/path` in RViz (`Fixed Frame: odom`) and the local costmap.
+A rejected maneuver reports its reason instead of searching for a detour.
 
 After success **or failure**, the BT holds with lane following disabled. It does
 not retry or drive away automatically. Release the hold with:
@@ -147,7 +191,8 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=src/parking_pkg/parking_detection:sr
   python3 -m pytest src/parking_pkg/parking_detection/test src/parking_pkg/pull_in/test -q
 ```
 
-Validation in the development environment: 15 tests passed, parking interfaces
-and both Python packages built, and the modified path bridge compiled separately.
-Full BT compilation requires `behaviortree_cpp`, which was unavailable in this
-environment. End-to-end navigation still needs a simulation/vehicle test.
+The tests include geometry/footprint checks, server failure and stop checks, and
+ROS routing integration using the real mux/bridge with a fake controller on an
+isolated DDS domain. Source the built mapping_cpp/lane_change overlay to run the
+routing tests. These do not establish vehicle tracking performance: validate the
+maneuver in Gazebo before hardware use.

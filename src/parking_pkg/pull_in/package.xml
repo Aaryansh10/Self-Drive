@@ -2,7 +2,7 @@
 <package format="3">
   <name>pull_in</name>
   <version>0.1.0</version>
-  <description>Automatic two-goal pull-in parking</description>
+  <description>Bounded forward pull-in parking via path mux</description>
   <maintainer email="team@example.com">MANAS</maintainer>
   <license>MIT</license>
   <buildtool_depend>ament_python</buildtool_depend>
@@ -20,6 +20,7 @@
   <exec_depend>nav2_bt_navigator</exec_depend>
   <exec_depend>nav2_smac_planner</exec_depend>
   <exec_depend>mapping_cpp</exec_depend>
+  <exec_depend>lane_change</exec_depend>
   <exec_depend>nav2_lifecycle_manager</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>parking_detection</exec_depend>

@@ -7,6 +7,8 @@
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>
+  <depend>mapping_cpp</depend>
+  <depend>nav2_msgs</depend>
   <depend>rclcpp_action</depend>
   <depend>nav_msgs</depend>
   <depend>std_msgs</depend>

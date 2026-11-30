@@ -8,6 +8,7 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -25,6 +26,8 @@ if(BUILD_TESTING)
 endif()
 
 add_executable(path_bridge src/lane_follow_test.cpp)
+target_include_directories(path_bridge PRIVATE include)
+ament_target_dependencies(path_bridge std_msgs)
 add_executable(mapping_node
   src/mapping.cpp
   src/lane_mapper.cpp
@@ -67,4 +70,7 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME}
 )
 
+install(DIRECTORY include/ DESTINATION include)
+ament_export_include_directories(include)
+ament_export_dependencies(rclcpp rclcpp_action nav2_msgs std_msgs)
 ament_package()

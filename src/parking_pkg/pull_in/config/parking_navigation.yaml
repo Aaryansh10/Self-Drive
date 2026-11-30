@@ -3,7 +3,7 @@ planner_server:
     planner_plugins: [ParkingPlanner]
     ParkingPlanner:
       plugin: nav2_smac_planner/SmacPlannerHybrid
-      motion_model_for_search: REEDS_SHEPP
+      motion_model_for_search: DUBIN
       # Tune to the actual steering limit before driving on hardware.
       minimum_turning_radius: 1.5
       tolerance: 0.1

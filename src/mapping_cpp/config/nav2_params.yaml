@@ -9,12 +9,12 @@ controller_server:
     failure_tolerance: 0.3             
 
     progress_checker_plugin: "progress_checker"
-    goal_checker_plugins: ["goal_checker"]
+    goal_checker_plugins: ["goal_checker", "parking_goal_checker"]
     controller_plugins: ["FollowPath", "ParkingFollowPath"]
 
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker" 
-      required_movement_radius: 0.5    
+      required_movement_radius: 0.10  # also permits slow parking approach
       movement_time_allowance: 6.0    
                                         
     goal_checker:
@@ -54,37 +54,31 @@ controller_server:
       max_angular_accel: 3.0
       max_linear_accel: 1.5
 
-    # Dedicated reverse-capable parking controller.
+    parking_goal_checker:
+      plugin: "nav2_controller::SimpleGoalChecker"
+      xy_goal_tolerance: 0.08
+      yaw_goal_tolerance: 0.08
+      stateful: false
+
     ParkingFollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      desired_linear_vel: 0.3
-      lookahead_dist: 0.6
-      min_lookahead_dist: 0.3
-      max_lookahead_dist: 0.9
-      lookahead_time: 1.5
-      transform_tolerance: 0.2
-
-      # --- Lookahead scaling ---
+      desired_linear_vel: 0.20
+      lookahead_dist: 0.35
+      min_lookahead_dist: 0.25
+      max_lookahead_dist: 0.50
+      lookahead_time: 1.0
       use_velocity_scaled_lookahead_dist: true
-      min_approach_velocity: 0.05
-      approach_velocity_scaling_dist: 0.6
-
-
-      # --- Regulated velocity scaling ---
+      min_approach_linear_velocity: 0.03
+      approach_velocity_scaling_dist: 0.8
       use_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 1.5
+      regulated_linear_scaling_min_speed: 0.05
       use_cost_regulated_linear_velocity_scaling: true
-      regulated_linear_scaling_min_radius: 0.50
-      regulated_linear_scaling_min_speed: 0.2
-
-      # --- Collision detection ---
       use_collision_detection: true
       max_allowed_time_to_collision_up_to_carrot: 1.0
-
-      # --- Kinematic & Ackermann constraints ---
-      use_rotate_to_heading: false        # False for Ackermann / non-holonomic robots
-      allow_reversing: true
-      max_angular_accel: 3.0
-      max_linear_accel: 1.5
+      use_rotate_to_heading: false
+      allow_reversing: false
+      transform_tolerance: 0.2
 
 
 local_costmap:
@@ -98,6 +92,7 @@ local_costmap:
 
       update_frequency: 20.0
       publish_frequency: 5.0
+      always_send_full_costmap: true
 
       width: 20                       
       height: 20
