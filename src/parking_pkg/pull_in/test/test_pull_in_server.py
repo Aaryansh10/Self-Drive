@@ -32,7 +32,7 @@ def server(statuses):
     pose.pose.orientation.w = 1.0
     stamp = pose.header.stamp
     fake = NS(lock=threading.Lock(), busy=True, gate=Mock(), feedback=Mock(),
-              select=Mock(return_value=(pose, pose, NS())), nav=Mock(),
+              select=Mock(return_value=(pose, pose, NS())), nav=Mock(), status_pub=Mock(),
               make_path=Mock(return_value=Path()), monitor=Mock(), heartbeat=Mock(), lease_live=False,
               wait_stopped=Mock(),
               idle=True, idle_time=float('inf'), odom=NS(twist=NS(twist=NS(
@@ -223,13 +223,50 @@ def test_stopped_requires_fresh_odometry_and_low_speed():
 
 
 def test_availability_requires_feasible_path_and_does_not_replace_active_maneuver():
-    fake=NS(busy=False,safe=Mock(),ready=Mock(),is_stopped=lambda:True,
-            select=Mock(return_value=(NS(),NS(),NS())),
-            make_path=Mock(side_effect=ValueError('turn cannot fit')),get_logger=lambda:Mock())
+    fake=NS(busy=False,safe=Mock(),ready=Mock(),status_pub=Mock(),preview_pub=Mock(),is_stopped=lambda:True,odometry_fresh=lambda:True,
+            select=Mock(side_effect=ValueError('turn cannot fit')),get_logger=lambda:Mock())
     PullInServer.publish_ready(fake)
     assert not fake.ready.publish.call_args.args[0].data
-    assert fake.make_path.call_args.kwargs=={'publish':False}
-    fake.busy=True;fake.make_path.reset_mock()
+    assert fake.select.call_args.kwargs=={'with_slot':True,'require_path':True}
+    fake.busy=True;fake.select.reset_mock()
     PullInServer.publish_ready(fake)
-    fake.make_path.assert_not_called()
+    fake.select.assert_not_called()
     assert not fake.safe.publish.call_args.args[0].data
+
+
+def test_unreachable_nearest_does_not_hide_reachable_slot():
+    fake=selection_server([slot(1,3.,2),slot(2,3.,4)])
+    fake.make_path=Mock(side_effect=[ValueError('turn cannot fit'),Path()])
+    fake.preview_pub=Mock()
+    _,_,chosen=PullInServer.select(fake,with_slot=True,require_path=True)
+    assert chosen.id==2
+    assert fake.make_path.call_count==2
+    fake.preview_pub.publish.assert_called_once()
+
+
+def test_explicit_unreachable_slot_never_switches_to_another():
+    fake=selection_server([slot(1,3.,2),slot(2,3.,4)])
+    fake.make_path=Mock(side_effect=ValueError('turn cannot fit'))
+    fake.preview_pub=Mock()
+    with pytest.raises(ValueError,match='slot 1: turn cannot fit'):
+        PullInServer.select(fake,slot_id=1,with_slot=True,require_path=True)
+    assert fake.make_path.call_count==1
+    fake.preview_pub.publish.assert_not_called()
+
+
+def test_missing_odometry_blocks_trigger_before_handoff():
+    fake=NS(busy=False,safe=Mock(),ready=Mock(),status_pub=Mock(),preview_pub=Mock(),
+            is_stopped=lambda:False,odometry_fresh=lambda:False,p=lambda _: '/odom',
+            select=Mock(),get_logger=lambda:Mock())
+    PullInServer.publish_ready(fake)
+    fake.select.assert_not_called()
+    assert not fake.ready.publish.call_args.args[0].data
+    assert 'no fresh odometry on /odom' in fake.status_pub.publish.call_args.args[0].data
+
+
+def test_timeout_identifies_handoff_stage(monkeypatch):
+    import pull_in.pull_in_server as module
+    monkeypatch.setattr(module.rclpy,'ok',lambda:True)
+    fake=NS(phase='HANDOFF',odom=None,idle=False,idle_time=time.monotonic(),odom_time=0.)
+    with pytest.raises(RuntimeError,match='timeout in HANDOFF: lane_idle=False'):
+        PullInServer.wait(fake,lambda:False,0.)

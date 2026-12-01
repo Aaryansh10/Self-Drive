@@ -64,11 +64,14 @@ def in_corridor(polygon, target, start, corridor_width):
     return True
 
 
-def grid_free(polygon, grid, threshold=99):
+def grid_free(polygon, grid, threshold=100):
     """Conservative polygon-vs-cell collision test; unknown/outside is blocked.
 
     grid = (resolution, width, height, (origin_x, origin_y, yaw), data).
-    OccupancyGrid costs are 0..100; 99 includes inscribed obstacles.
+    OccupancyGrid cost 100 is a lethal obstacle. Cost 99 is an inflated
+    centre-position warning, not a solid obstacle cell. Applying that inflation
+    to the full footprint would count the vehicle radius twice. Unknown cells
+    remain blocked, and every cell under the padded footprint is checked.
     """
     res, width, height, origin, data = grid
     if res <= 0 or len(data) != width*height:
@@ -107,8 +110,56 @@ def generate_path(start, target, inset, dimensions, clearance=.15,
     sx, sy = local(start, origin)
     heading = math.atan2(math.sin(start[2]-origin[2]), math.cos(start[2]-origin[2]))
     if sx >= 0:
-        raise ValueError('robot must start outside the selected slot')
+        raise ValueError(f'robot is beyond entrance plane: slot-local x={sx:.2f}, y={sy:.2f}; reposition on approach road')
     candidates = []
+    rejected = dict(kinematics=0, corridor=0, neighbour=0, costmap=0)
+    detail = ''
+    sweep_margin = clearance + spacing*(1+max(dimensions)/turning_radius)
+    def add_candidate(path):
+        nonlocal detail
+        for pose in path:
+            polygon = footprint(pose,*dimensions,sweep_margin)
+            if not in_corridor(polygon,target,start,corridor_width):
+                rejected['corridor'] += 1
+                detail = f'footprint crosses corridor/slot boundary at ({pose[0]:.2f},{pose[1]:.2f})'
+                return
+            if any(overlap(polygon,slot_polygon(other)) for other in other_slots):
+                rejected['neighbour'] += 1
+                detail = f'footprint intersects another detected slot at ({pose[0]:.2f},{pose[1]:.2f})'
+                return
+        candidates.append(path)
+
+    # Exact single-turn family: straight approach, constant-radius arc, straight
+    # inset. This covers side-on approaches that the cubic control samples miss.
+    if 1e-6 < abs(heading) < math.pi-.01:
+        for factor in (1.,1.1,1.25,1.5,2.):
+            radius = turning_radius*factor
+            sign = math.copysign(1.,heading)
+            arc_dy = sign*radius*(1-math.cos(heading))
+            lead = (-sy-arc_dy)/math.sin(heading)
+            ax = sx+lead*math.cos(heading)
+            ay = sy+lead*math.sin(heading)
+            end_x = ax+sign*radius*math.sin(heading)
+            if lead < 0 or end_x > inset-.2 or math.cos(heading)<-.05:
+                rejected['kinematics'] += 1
+                continue
+            path = []
+            count = max(1,math.ceil(lead/spacing))
+            for i in range(count+1):
+                distance = lead*i/count
+                path.append((*world((sx+distance*math.cos(heading),sy+distance*math.sin(heading)),origin),start[2]))
+            if lead < 1e-8: path = path[:1]
+            curvature = -sign/radius
+            count = max(1,math.ceil(radius*abs(heading)/spacing))
+            for i in range(1,count+1):
+                yaw = heading*(1-i/count)
+                x = ax+(math.sin(yaw)-math.sin(heading))/curvature
+                y = ay-(math.cos(yaw)-math.cos(heading))/curvature
+                path.append((*world((x,y),origin),origin[2]+yaw))
+            count = max(1,math.ceil((inset-end_x)/spacing))
+            path.extend((*world((end_x+(inset-end_x)*i/count,0.),origin),origin[2])
+                        for i in range(1,count+1))
+            add_candidate(path)
     # Allow the turn to finish just inside the mouth as real pull-in maneuvers
     # do. The full swept footprint still has to fit through the aperture.
     alignments = (-(dimensions[0]+clearance+.15), -.25, 0., min(.4,inset-.3))
@@ -142,18 +193,20 @@ def generate_path(start, target, inset, dimensions, clearance=.15,
                     wx, wy = world((x,y), origin)
                     path.append((wx,wy,origin[2]+math.atan2(dy,dx)))
                 if not valid:
+                    rejected['kinematics'] += 1
                     continue
                 count = max(1, math.ceil((inset-align)/spacing))
                 path.extend((*world((align+(inset-align)*i/count,0.), origin), origin[2])
                             for i in range(1,count+1))
-                # Extra margin bounds between-sample sweep (translation + rotation).
-                sweep_margin = clearance + spacing*(1+max(dimensions)/turning_radius)
-                if all(pose_valid(p, target, start, other_slots, dimensions, sweep_margin,
-                                  corridor_width, None) for p in path):
-                    candidates.append(path)
+                add_candidate(path)
     candidates.sort(key=lambda p: sum(math.dist(a[:2],b[:2]) for a,b in zip(p,p[1:])))
     sweep_margin = clearance + spacing*(1+max(dimensions)/turning_radius)
     for path in candidates:
-        if grid is None or all(grid_free(footprint(p,*dimensions,sweep_margin),grid) for p in path):
+        blocked = next((p for p in path if grid is not None and
+                        not grid_free(footprint(p,*dimensions,sweep_margin),grid)),None)
+        if blocked is None:
             return path
-    raise ValueError('no bounded forward path: turn radius, slot boundary, neighbouring slot or costmap blocks entry')
+        rejected['costmap'] += 1
+        detail = f'costmap rejects footprint at ({blocked[0]:.2f},{blocked[1]:.2f}) (occupied, unknown or out of bounds)'
+    raise ValueError(f'no bounded forward path: start_slot=({sx:.2f},{sy:.2f},{heading:.2f}rad), '
+                     f'radius={turning_radius:.2f}, rejected={rejected}; {detail}')

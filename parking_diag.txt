@@ -1,0 +1,73 @@
+
+=== 1. nodes (look for DUPLICATES of pull_in_server / slot_detector) ===
+/lane_path_mux
+/slot_detector
+
+=== 2. /parking/available (true only while the bot is ~2.5-8 m BEFORE the slot mouth, slot ahead) ===
+WARNING: topic [/parking/available] does not appear to be published yet
+Could not determine the type for the passed topic
+
+=== 3. slots reaching the server: rate, frame, stamp, content ===
+average rate: 1.988
+	min: 0.489s max: 0.516s std dev: 0.00868s window: 6
+average rate: 1.991
+	min: 0.489s max: 0.516s std dev: 0.00811s window: 8
+header:
+  stamp:
+    sec: 4342
+    nanosec: 137500000
+  frame_id: odom
+slots: '<sequence type: parking_interfaces/msg/ParkingSlot, length: 3>'
+---
+Publisher count: 1
+Node name: slot_detector
+Node namespace: /
+  Reliability: RELIABLE
+  Durability: VOLATILE
+Node name: _NODE_NAME_UNKNOWN_
+Node namespace: _NODE_NAMESPACE_UNKNOWN_
+  Reliability: BEST_EFFORT
+  Durability: VOLATILE
+Node name: _NODE_NAME_UNKNOWN_
+Node namespace: _NODE_NAMESPACE_UNKNOWN_
+  Reliability: RELIABLE
+  Durability: VOLATILE
+
+=== 4. clocks: all parking nodes must agree on use_sim_time ===
+/pull_in_server: Node not found
+/slot_detector: Boolean value is: True
+/bt: Node not found
+/path_bridge: Node not found
+/lane_path_mux: Boolean value is: True
+/controller_server: Node not found
+
+=== 5. local costmap (needs: odom frame, FULL grid published, big enough for the whole maneuver) ===
+WARNING: topic [/local_costmap/costmap] does not appear to be published yet
+Could not determine the type for the passed topic
+width: Node not found
+height: Node not found
+resolution: Node not found
+rolling_window: Node not found
+always_send_full_costmap: Node not found
+update_frequency: Node not found
+publish_frequency: Node not found
+
+=== 6. odometry + TF the server uses ===
+WARNING: topic [/odometry/local] does not appear to be published yet
+[INFO] [1796104235.593642963] [tf2_echo]: Waiting for transform odom ->  link_base: Invalid frame ID "odom" passed to canTransform argument target_frame - frame does not exist
+At time 4353.137500000
+- Translation: [30.088, 37.349, 0.000]
+- Rotation: in Quaternion (xyzw) [-0.000, -0.000, 0.714, 0.700]
+- Rotation: in RPY (radian) [-0.000, 0.000, 1.591]
+- Rotation: in RPY (degree) [-0.007, 0.000, 91.132]
+- Matrix:
+ -0.020 -1.000 -0.000 30.088
+
+=== 7. Nav2 plugin ids ===
+Node not found
+Node not found
+
+=== 8. WHAT I STILL NEED BY HAND ===
+Copy the last few lines containing 'Parking not ready:' from the pull_in_server terminal.
+They state the exact reason; with that line this output is enough to fix it.
+.gitignore

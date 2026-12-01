@@ -39,6 +39,11 @@ struct Params {
   std::optional<double> normal_blend_tx_max;
   double min_offset_fraction = 0.5;
   double yellow_gate_fraction = 0.25;
+  // **
+  bool prefer_yellow = true;             // road divider must not be overridden by parking-bay edges
+  double yellow_min_span = 2.0;          // minimum supported radial span before taking precedence
+  double yellow_max_gap = 3.0;           // bridge gaps between dashed divider markings
+  // **
   double path_spacing = 0.1;
   double path_start = 0.2;
   int final_smooth_window = 25;

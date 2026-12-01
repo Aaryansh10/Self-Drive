@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
-# ----------------------------------------------------------------- params
+# params
 @dataclass
 class Params:
     voxel: float = 0.05            # map / downsample resolution [m]
@@ -42,7 +42,7 @@ class Params:
     seed: int = 0
 
 
-# ---------------------------------------------------------------- helpers
+# helpers
 def wrap(a):
     return (a + np.pi) % (2 * np.pi) - np.pi
 
@@ -92,7 +92,7 @@ class Slot:
         return local @ R.T + self.center
 
 
-# ------------------------------------------------------ voxel point map
+# voxel point map
 class VoxelMap:
     """Static line map in the odom frame; accumulates detections over time."""
 
@@ -122,7 +122,7 @@ class VoxelMap:
         return (k + 0.5) * self.v if len(k) else np.zeros((0, 2))
 
 
-# ------------------------------------------------------ line extraction
+# line extraction
 def extract_segments(pts, p: Params):
     rng = np.random.default_rng(p.seed)
     segs = []

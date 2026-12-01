@@ -49,6 +49,9 @@ def routing(monkeypatch):
     state={'goals':[], 'finish':False, 'lease':True, 'reject':False, 'canceled':False, 'paths':0}
     def execute(handle):
         state['goals'].append(handle.request)
+        if state.get('drive'):
+            state['drive'](handle.request)
+            state['finish']=True
         while not state['finish'] and not handle.is_cancel_requested:
             handle.publish_feedback(FollowPath.Feedback(distance_to_goal=1.,speed=.1))
             time.sleep(.02)
@@ -70,6 +73,7 @@ def routing(monkeypatch):
     sub=node.create_subscription(RosPath,'/path/selected_centerline',on_path,10)
     client=ActionClient(node,FollowPath,'/parking/follow_path',callback_group=group)
     executor=MultiThreadedExecutor(num_threads=4);executor.add_node(node)
+    state['node']=node;state['executor']=executor
     thread=threading.Thread(target=executor.spin,daemon=True);thread.start()
     logs=[open('/tmp/parking-routing-'+name+'.log','w') for name in ('bridge','mux')]
     processes=[subprocess.Popen([str(exe)],stdout=log,stderr=subprocess.STDOUT)
@@ -137,3 +141,71 @@ def test_controller_rejection_propagates(routing):
     handle=send(client,goal);result=handle.get_result_async();until(result.done)
     assert result.result().status==GoalStatus.STATUS_ABORTED
     assert not state['goals']
+
+
+def test_full_pull_in_flow_uses_simulator_odom_and_stops(routing):
+    # Real pull-in node + real mux + real bridge, with deterministic TF/odom and
+    # a fake controller. Verifies action/stop sequencing, not vehicle dynamics.
+    import math
+    from geometry_msgs.msg import TransformStamped
+    from nav_msgs.msg import Odometry, OccupancyGrid
+    from tf2_ros import TransformBroadcaster
+    from parking_interfaces.msg import ParkingSlot, ParkingSlotArray
+    from parking_interfaces.action import PullIn
+    from pull_in.pull_in_server import PullInServer
+    state,_,_,gate,_=routing
+    state['lease']=False  # only the actual pull-in server may renew the lease
+    node=state['node'];executor=state['executor']
+    server=PullInServer();executor.add_node(server)
+    broadcaster=TransformBroadcaster(node)
+    odom_pub=node.create_publisher(Odometry,'/odom',10)
+    map_pub=node.create_publisher(OccupancyGrid,'/local_costmap/costmap',10)
+    slots_pub=node.create_publisher(ParkingSlotArray,'/parking/tracked_slots',10)
+    state['pose']=(-1.5,-3.,math.pi/2);state['moving']=False
+    ready=[];preview=[]
+    ready_sub=node.create_subscription(Bool,'/parking/available',lambda msg:ready.append(msg.data),10)
+    preview_sub=node.create_subscription(RosPath,'/parking/preview_path',lambda msg:preview.append(msg),10)
+    small=ParkingSlot(id=1,width=3.3,depth=4.,confidence=.95,back_seen=True)
+    small.entrance.orientation.w=1.
+    big=ParkingSlot(id=2,width=6.,depth=6.,confidence=.99,back_seen=True)
+    big.entrance.position.y=8.;big.entrance.orientation.w=1.
+    def sensors():
+        stamp=node.get_clock().now().to_msg()
+        x,y,yaw=state['pose']
+        tf=TransformStamped();tf.header.stamp=stamp;tf.header.frame_id='odom';tf.child_frame_id='link_base'
+        tf.transform.translation.x=x;tf.transform.translation.y=y
+        tf.transform.rotation.z=math.sin(yaw/2);tf.transform.rotation.w=math.cos(yaw/2)
+        broadcaster.sendTransform(tf)
+        odom=Odometry();odom.header.stamp=stamp;odom.header.frame_id='odom';odom.child_frame_id='link_base'
+        odom.twist.twist.linear.x=.2 if state['moving'] else 0.
+        odom_pub.publish(odom)
+        grid=OccupancyGrid();grid.header.stamp=stamp;grid.header.frame_id='odom'
+        grid.info.resolution=.1;grid.info.width=200;grid.info.height=200
+        grid.info.origin.position.x=-10.;grid.info.origin.position.y=-10.;grid.info.origin.orientation.w=1.
+        grid.data=[0]*40000;map_pub.publish(grid)
+        slots=ParkingSlotArray();slots.header.stamp=stamp;slots.header.frame_id='odom';slots.slots=[small,big]
+        slots_pub.publish(slots)
+    timer=node.create_timer(.05,sensors)
+    def drive(goal):
+        state['moving']=True
+        poses=goal.path.poses
+        for pose in poses[::3]+poses[-1:]:
+            q=pose.pose.orientation
+            state['pose']=(pose.pose.position.x,pose.pose.position.y,math.atan2(2*q.w*q.z,1-2*q.z*q.z))
+            time.sleep(.03)
+        state['moving']=False
+    state['drive']=drive
+    client=ActionClient(node,PullIn,'/parking/pull_in',callback_group=ReentrantCallbackGroup())
+    try:
+        until(lambda: any(ready),timeout=15.)
+        assert any(len(msg.poses)>1 for msg in preview)
+        future=client.send_goal_async(PullIn.Goal(slot_id=-1));until(future.done)
+        handle=future.result();assert handle.accepted
+        result=handle.get_result_async();until(result.done,timeout=20.)
+        assert result.result().status==GoalStatus.STATUS_SUCCEEDED, result.result().result.message
+        assert result.result().result.code==PullIn.Result.SUCCESS
+        assert len(state['goals'])==1
+        assert not state['moving']
+        assert 0 < state['pose'][0] < 2. and abs(state['pose'][1])<.08
+    finally:
+        timer.cancel();executor.remove_node(server);server.destroy_node()

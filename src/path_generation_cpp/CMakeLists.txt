@@ -33,4 +33,11 @@ target_link_libraries(centerline_bench centerline_generator)
 
 install(TARGETS centerline_node centerline_bench DESTINATION lib/${PROJECT_NAME})
 
+if(BUILD_TESTING)
+  enable_testing()
+  add_executable(test_parking_opening test/test_parking_opening.cpp)
+  target_link_libraries(test_parking_opening centerline_generator)
+  add_test(NAME parking_opening COMMAND test_parking_opening)
+endif()
+
 ament_package()

@@ -12,35 +12,42 @@ from nav2_msgs.action import FollowPath
 from parking_interfaces.action import PullIn
 from parking_interfaces.msg import ParkingSlotArray
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
-from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String, Header
 from tf2_ros import Buffer, TransformListener
 
-from pull_in.pull_in_geometry import inside_distance
+from pull_in.pull_in_geometry import inside_distance, planar_yaw
 from pull_in.parking_path import generate_path, pose_valid, local
 
 
 class PullInServer(Node):
     def __init__(self):
         super().__init__('pull_in_server')
-        defaults = dict(max_width=4.0, min_confidence=0.6, slot_timeout=2.0,
+        defaults = dict(max_width=6.5, min_confidence=0.6, slot_timeout=2.0,
                         robot_front=0.50, robot_rear=0.50, robot_half_width=0.48,
                         clearance=0.15, xy_tolerance=0.08, yaw_tolerance=0.08,
                         stage_timeout=90.0, handoff_timeout=10.0, stop_timeout=5.0,
                         stopped_speed=0.03, stopped_yaw_rate=0.03, stopped_duration=0.5,
-                        robot_frame='link_base', odom_topic='/odometry/local',
+                        robot_frame='link_base', odom_topic='/odom',
                         follow_action='/parking/follow_path', costmap_topic='/local_costmap/costmap',
                         minimum_turning_radius=1.5, approach_corridor_width=3.0,
-                        path_spacing=0.03, max_tracking_error=0.20, costmap_timeout=1.0)
+                        path_spacing=0.03, max_tracking_error=0.20, costmap_timeout=1.0,
+                        robot_tilt_tolerance=0.15)
         for key, value in defaults.items():
             self.declare_parameter(key, value)
         self.group = ReentrantCallbackGroup()
+        # Sensors, heartbeat and the (slow) readiness check get their own groups so planning can never starve
+        # odometry / TF / slot callbacks (everything used to share ONE mutually-exclusive default group).
+        self.sensor_group = ReentrantCallbackGroup()
+        self.beat_group = MutuallyExclusiveCallbackGroup()
+        self.ready_group = MutuallyExclusiveCallbackGroup()
         self.lock = threading.Lock()
         self.busy = False
+        self.phase = 'IDLE'
         self.lease_live = False
         self.costmap = None
         self.costmap_time = 0.0
@@ -49,26 +56,36 @@ class PullInServer(Node):
         self.idle = False
         self.idle_time = 0.0
         self.odom = None
+        self.odom_clock_warned = False
         self.odom_time = 0.0
         self.tf = Buffer()
-        self.listener = TransformListener(self.tf, self)
+        self.listener = TransformListener(self.tf, self, spin_thread=True)
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.gate = self.create_publisher(Bool, '/lane_follow/enable', qos)
         self.safe = self.create_publisher(Bool, '/parking/safe_to_reset', 1)
         self.ready = self.create_publisher(Bool, '/parking/available', 1)
-        self.create_subscription(ParkingSlotArray, '/parking/tracked_slots', self.on_slots, 5)
-        self.create_subscription(Bool, '/lane_follow/idle', self.on_idle, 1)
-        self.create_subscription(Odometry, self.p('odom_topic'), self.on_odom, qos_profile_sensor_data)
+        self.create_subscription(ParkingSlotArray, '/parking/tracked_slots', self.on_slots, 5,
+                                 callback_group=self.sensor_group)
+        self.create_subscription(Bool, '/lane_follow/idle', self.on_idle, 1, callback_group=self.sensor_group)
+        self.create_subscription(Odometry, self.p('odom_topic'), self.on_odom, qos_profile_sensor_data,
+                                 callback_group=self.sensor_group)
+        # Nav2 versions publish this as either volatile or transient-local.
+        # A volatile reader matches BOTH; a transient-local reader silently
+        # fails to match a volatile publisher, leaving parking unavailable.
         self.create_subscription(OccupancyGrid, self.p('costmap_topic'), self.on_costmap,
-                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.VOLATILE),
+                                 callback_group=self.sensor_group)
         self.path_pub = self.create_publisher(Path, '/parking/path', qos)
+        self.preview_pub = self.create_publisher(Path, '/parking/preview_path', qos)
+        self.status_pub = self.create_publisher(String, '/parking/status', qos)
         self.heartbeat = self.create_publisher(Bool, '/parking/heartbeat', 1)
-        self.create_timer(0.1, lambda: self.heartbeat.publish(Bool(data=self.lease_live)))
+        self.create_timer(0.1, lambda: self.heartbeat.publish(Bool(data=self.lease_live)),
+                          callback_group=self.beat_group)
         self.nav = ActionClient(self, FollowPath, self.p('follow_action'), callback_group=self.group)
         self.server = ActionServer(self, PullIn, '/parking/pull_in', self.execute,
                                    goal_callback=self.accept, cancel_callback=lambda _: CancelResponse.ACCEPT,
                                    callback_group=self.group)
-        self.create_timer(0.2, self.publish_ready)
+        self.create_timer(0.25, self.publish_ready, callback_group=self.ready_group)
 
     def p(self, key):
         return self.get_parameter(key).value
@@ -86,13 +103,15 @@ class PullInServer(Node):
         self.costmap, self.costmap_time = msg, time.monotonic()
 
     @staticmethod
-    def planar(pose):
+    def planar(pose, max_tilt=0.002, source='pose'):
         q = pose.orientation
-        values = (pose.position.x, pose.position.y, q.x, q.y, q.z, q.w)
-        if (not all(math.isfinite(v) for v in values) or abs(q.x) > 1e-3 or
-                abs(q.y) > 1e-3 or abs(q.z*q.z+q.w*q.w-1.) > .01):
-            raise ValueError('invalid planar pose')
-        return pose.position.x, pose.position.y, math.atan2(2*q.w*q.z, 1-2*q.z*q.z)
+        if not all(math.isfinite(v) for v in (pose.position.x, pose.position.y)):
+            raise ValueError(source + ': non-finite position')
+        try:
+            yaw = planar_yaw((q.x,q.y,q.z,q.w), max_tilt)
+        except ValueError as error:
+            raise ValueError(source + ': ' + str(error)) from error
+        return pose.position.x, pose.position.y, yaw
 
     def robot_pose(self):
         tf = self.tf.lookup_transform('odom', self.p('robot_frame'), Time())
@@ -103,26 +122,32 @@ class PullInServer(Node):
         pose.position.x = tf.transform.translation.x
         pose.position.y = tf.transform.translation.y
         pose.orientation = tf.transform.rotation
-        return self.planar(pose)
+        return self.planar(pose, self.p('robot_tilt_tolerance'), 'robot TF')
 
     def grid(self):
         msg = self.costmap
-        if msg is None or time.monotonic()-self.costmap_time > self.p('costmap_timeout'):
-            raise RuntimeError('no fresh local costmap; enable always_send_full_costmap')
+        if msg is None:
+            raise RuntimeError('no local costmap received on ' + self.p('costmap_topic') +
+                               '; check controller activation, topic and publisher QoS')
+        receive_age = time.monotonic()-self.costmap_time
+        if receive_age > self.p('costmap_timeout'):
+            raise RuntimeError(f'no fresh local costmap: last full grid received {receive_age:.2f}s ago; '
+                               'check publish_frequency and always_send_full_costmap')
         age = (self.get_clock().now().nanoseconds-Time.from_msg(msg.header.stamp).nanoseconds)/1e9
         if msg.header.frame_id != 'odom' or not -.1 <= age <= self.p('costmap_timeout'):
             raise RuntimeError('costmap must be fresh and in odom')
         return (msg.info.resolution, msg.info.width, msg.info.height,
-                self.planar(msg.info.origin), msg.data)
+                self.planar(msg.info.origin, source='costmap origin'), msg.data)
 
     def make_path(self, slot, inside, publish=True):
         start = self.robot_pose()
-        target = (self.planar(slot.entrance), slot.width, slot.depth)
+        target = (self.planar(slot.entrance, source=f'slot {slot.id} entrance'), slot.width, slot.depth)
         dimensions = tuple(self.p(k) for k in ('robot_front', 'robot_rear', 'robot_half_width'))
         other_slots = []
         for other in copy.deepcopy(self.slots.slots):
-            if other.id != slot.id and other.width > 0 and other.depth > 0:
-                other_slots.append((self.planar(other.entrance), other.width, other.depth))
+            if (other.id != slot.id and other.width > 0 and other.depth > 0 and
+                    other.back_seen and other.confidence >= self.p('min_confidence')):
+                other_slots.append((self.planar(other.entrance, source=f'neighbour slot {other.id} entrance'), other.width, other.depth))
         inset = local((inside.pose.position.x, inside.pose.position.y), target[0])[0]
         samples = generate_path(start, target, inset, dimensions, self.p('clearance'),
             self.p('minimum_turning_radius'), self.p('approach_corridor_width'),
@@ -150,7 +175,7 @@ class PullInServer(Node):
                           self.p('approach_corridor_width'), self.grid()):
             raise RuntimeError('parking footprint leaves corridor or encounters obstacle; canceling')
 
-    def select(self, slot_id=-1, with_slot=False):
+    def select(self, slot_id=-1, with_slot=False, require_path=False):
         msg = self.slots
         if msg is None or time.monotonic() - self.slot_time > self.p('slot_timeout'):
             raise ValueError('no fresh slots')
@@ -181,15 +206,28 @@ class PullInServer(Node):
                 continue
             candidates.append((math.hypot(pose.position.x-robot.x, pose.position.y-robot.y), slot, distance))
         if not candidates:
-            raise ValueError('no complete slot <= 4 m with sufficient clearance')
-        _, slot, distance = min(candidates, key=lambda x: x[0])
-        entrance = PoseStamped(header=copy.deepcopy(msg.header), pose=copy.deepcopy(slot.entrance))
-        inside = copy.deepcopy(entrance)
-        q = entrance.pose.orientation
-        yaw = math.atan2(2*q.w*q.z, 1-2*q.z*q.z)
-        inside.pose.position.x += distance * math.cos(yaw)
-        inside.pose.position.y += distance * math.sin(yaw)
-        return (entrance, inside, copy.deepcopy(slot)) if with_slot else (entrance, inside)
+            raise ValueError(f'no complete slot <= {self.p("max_width"):g} m with sufficient clearance; '
+                             f'{len(msg.slots)} tracked slots: ' + ', '.join(
+                                 f'id={s.id} width={s.width:.2f} depth={s.depth:.2f} '
+                                 f'confidence={s.confidence:.2f} back_seen={s.back_seen}'
+                                 for s in msg.slots))
+        rejected = []
+        for _, slot, distance in sorted(candidates, key=lambda candidate: candidate[0]):
+            entrance = PoseStamped(header=copy.deepcopy(msg.header), pose=copy.deepcopy(slot.entrance))
+            inside = copy.deepcopy(entrance)
+            q = entrance.pose.orientation
+            yaw = math.atan2(2*q.w*q.z, 1-2*q.z*q.z)
+            inside.pose.position.x += distance * math.cos(yaw)
+            inside.pose.position.y += distance * math.sin(yaw)
+            if require_path:
+                try:
+                    preview = self.make_path(slot, inside, publish=False)
+                except (ValueError, RuntimeError) as error:
+                    rejected.append(f'slot {slot.id}: {error}')
+                    continue
+                self.preview_pub.publish(preview)
+            return (entrance, inside, copy.deepcopy(slot)) if with_slot else (entrance, inside)
+        raise ValueError('no reachable eligible slot; ' + '; '.join(rejected))
 
     def publish_ready(self):
         self.safe.publish(Bool(data=not self.busy and self.is_stopped()))
@@ -197,13 +235,16 @@ class PullInServer(Node):
             self.ready.publish(Bool(data=False))
             return
         try:
-            entrance, inside, slot = self.select(with_slot=True)
-            # Do not trigger the BT while too far away, past the entrance, or
-            # unable to make this turn. Recompute after stopping for execution.
-            self.make_path(slot, inside, publish=False)
+            ok, why = self.odometry_status()
+            if not ok:
+                raise RuntimeError('no fresh odometry on ' + self.p('odom_topic') + ': ' + why)
+            entrance, inside, slot = self.select(with_slot=True, require_path=True)
             available = not self.busy
+            self.status_pub.publish(String(data=f'READY slot={slot.id}'))
         except Exception as error:
             available = False
+            self.preview_pub.publish(Path(header=Header(frame_id='odom')))
+            self.status_pub.publish(String(data='NOT_READY: ' + str(error)))
             self.get_logger().info('Parking not ready: ' + str(error), throttle_duration_sec=5.)
         self.ready.publish(Bool(data=available))
 
@@ -222,16 +263,42 @@ class PullInServer(Node):
             if predicate():
                 return
             time.sleep(0.02)
-        raise RuntimeError('timed out waiting for navigation or stopped motion')
+        odom = self.odom
+        speed = math.hypot(odom.twist.twist.linear.x, odom.twist.twist.linear.y) if odom else float('nan')
+        raise RuntimeError(f'timeout in {self.phase}: lane_idle={self.idle}, '
+                           f'idle_age={time.monotonic()-self.idle_time:.2f}s, '
+                           f'odom_age={time.monotonic()-self.odom_time:.2f}s, speed={speed:.3f}m/s')
 
     def feedback(self, goal, phase, distance=0.0):
+        if phase != self.phase:
+            self.get_logger().info('Parking phase: ' + phase)
+        self.phase = phase
+        self.status_pub.publish(String(data=phase))
         goal.publish_feedback(PullIn.Feedback(status='RUNNING', phase=phase, distance_remaining=float(distance)))
 
+    def odometry_status(self):
+        """(ok, reason): says exactly WHICH freshness test failed."""
+        topic = self.p('odom_topic')
+        if self.odom is None:
+            return False, f'no message ever received on {topic} (topic missing, wrong type or QoS?)'
+        wall = time.monotonic()-self.odom_time
+        if wall > .5:
+            return False, f'last message {wall:.2f}s ago (> 0.5s): publisher stopped or executor starved'
+        # Freshness = RECEIVE time only. The Gazebo drive plugin stamps /odom with wall-clock time while TF and
+        # /clock use sim time, so comparing the header stamp with this node's clock can never pass in simulation.
+        now = self.get_clock().now().nanoseconds/1e9
+        stamp = Time.from_msg(self.odom.header.stamp).nanoseconds/1e9
+        if not -.1 <= now-stamp <= .5 and not self.odom_clock_warned:
+            self.odom_clock_warned = True
+            self.get_logger().warn(f'{topic} header stamps ({stamp:.1f}s) are not on this node\'s clock ({now:.1f}s); '
+                                   'using message receive time for odometry freshness')
+        return True, ''
+
+    def odometry_fresh(self):
+        return self.odometry_status()[0]
+
     def is_stopped(self):
-        if self.odom is None or time.monotonic()-self.odom_time > .5:
-            return False
-        age = (self.get_clock().now().nanoseconds-Time.from_msg(self.odom.header.stamp).nanoseconds)/1e9
-        if not -.1 <= age <= .5:
+        if not PullInServer.odometry_fresh(self):
             return False
         v = self.odom.twist.twist
         return (all(math.isfinite(n) for n in (v.linear.x, v.linear.y, v.angular.z)) and
@@ -257,23 +324,26 @@ class PullInServer(Node):
         pending = None
         cleanup_confirmed = True
         try:
-            poses = self.select(goal.request.slot_id, with_slot=True)  # freeze target geometry
+            poses = self.select(goal.request.slot_id, with_slot=True, require_path=True)  # freeze target geometry
             self.gate.publish(Bool(data=False))
             requested = time.monotonic()
             self.feedback(goal, 'HANDOFF')
             self.wait(lambda: self.idle and self.idle_time > requested and
                       time.monotonic()-self.idle_time < 1.0, self.p('handoff_timeout'), goal)
+            self.feedback(goal, 'WAITING_FOR_STOP')
             self.wait_stopped(goal)
+            self.feedback(goal, 'BUILDING_PATH')
             path = self.make_path(poses[2], poses[1])
             # Keep a heartbeat through planning/execution/stop verification. Both
             # relays cancel if this server dies or loses its executor.
             self.lease_live = True
+            self.feedback(goal, 'WAITING_FOR_MUX')
             self.wait(self.nav.server_is_ready, self.p('handoff_timeout'), goal)
             # Relays must have received at least one fresh heartbeat before acceptance.
             self.heartbeat.publish(Bool(data=True))
             time.sleep(0.15)
             self.monitor()  # recheck TF/costmap after path construction
-            self.feedback(goal, 'FOLLOWING_PARKING_PATH')
+            self.feedback(goal, 'SENDING_PATH')
             pending = self.nav.send_goal_async(
                 FollowPath.Goal(path=path, controller_id='ParkingFollowPath',
                                 goal_checker_id='parking_goal_checker'),
@@ -284,6 +354,7 @@ class PullInServer(Node):
             pending = None
             if handle is None or not handle.accepted:
                 raise RuntimeError('parking mux/bridge rejected path; check idle state and controller availability')
+            self.feedback(goal, 'FOLLOWING_PARKING_PATH')
             completed = handle.get_result_async()
 
             def progress():
@@ -316,10 +387,12 @@ class PullInServer(Node):
                            actual.translation.y-target.position.y) > self.p('xy_tolerance') or
                     error_yaw > self.p('yaw_tolerance')):
                 raise RuntimeError('stopped pose outside parking clearance tolerances')
+            self.status_pub.publish(String(data='PARKED'))
             result.code, result.message = PullIn.Result.SUCCESS, 'Parked; BT holds until /parking/reset'
             goal.succeed()
         except Exception as error:
             result.message = str(error)
+            self.status_pub.publish(String(data='FAILED: ' + result.message))
             # A goal response can arrive after timeout/cancel. Cancel it when it arrives.
             if pending is not None:
                 cleanup_confirmed = False
@@ -357,7 +430,9 @@ def main(args=None):
     executor.add_node(node)
     try:
         executor.spin()
+    except KeyboardInterrupt:
+        pass
     finally:
         executor.shutdown()
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()

@@ -82,7 +82,7 @@ The combined `pull_in/parking.launch.py` starts both packages; use
 
 ## Automatic pull-in
 
-The BT automatically parks in the nearest **complete U-shaped slot with width
+The BT automatically parks in the nearest reachable **complete U-shaped slot with width
 at most 4.0 m**, sufficient confidence, and room for the whole robot. Partial
 slots and the larger approximately 6.2 m slot are ignored. Availability also
 requires a feasible bounded path from the current pose and a fresh costmap;
@@ -92,12 +92,12 @@ previous debug outputs remain available.
 
 `/parking/pull_in` (`parking_interfaces/action/PullIn`) freezes the selected
 slot, disables lane following, and waits for the path bridge to become idle.
-It generates one forward-only path: a bounded curved approach aligned with
+It generates one forward-only path: a bounded straight–arc–straight or cubic approach aligned with
 the slot, followed by a straight segment ending fully inside the selected slot.
 The front faces into the slot. There is no global route search or reverse entry.
 
 Every sampled footprint is checked against the approach corridor, target slot,
-other detected slots (including large parallel-parking spaces), and a fresh
+other confirmed complete slots (including large parallel-parking spaces), and a fresh
 local costmap. Unknown and out-of-map cells are rejected. The approach is
 monotone toward the mouth and cannot loop through neighbouring spaces. If the
 configured turn cannot fit from the current pose, the maneuver fails without
@@ -114,7 +114,9 @@ pull_in_server -> /parking/follow_path (lane_path_mux)
 The mux blocks lane output while parking; the bridge sends exactly one parking
 goal and relays feedback, cancellation and the terminal result. Both keep lane
 traffic held after parking until explicitly released. A missing parking-server
-heartbeat cancels the maneuver. `/parking/path` is the frozen visualization path
+heartbeat cancels the maneuver. `/parking/preview_path` shows a feasible candidate before the BT handoff.
+`/parking/status` reports readiness, the active phase, or a failure reason.
+`/parking/path` is the frozen execution visualization path
 in `odom`; it is not the lane topic `/path/selected_centerline` or Nav2 `/plan`.
 
 A dedicated forward-only `ParkingFollowPath` controller uses a 0.20 m/s desired
@@ -143,7 +145,9 @@ source install/setup.bash
 Run the usual simulation/hardware, vision, mapping_node, TF and odometry first.
 The detector reads `/lane_map/white`; the parking server requires fresh full
 `/local_costmap/costmap` messages in `odom`. The mapping config enables
-`always_send_full_costmap`. Then run these in separate sourced terminals:
+`always_send_full_costmap`. Gazebo publishes odometry on `/odom`; this is now
+the default. For an EKF/hardware setup, pass `odom_topic:=/odometry/local` only
+if that is the actual publisher. Parking readiness requires fresh odometry. Then run these in separate sourced terminals:
 
 ```bash
 ros2 launch mapping_cpp mapping.launch.py use_sim_time:=true
@@ -167,7 +171,9 @@ running, then send:
 ros2 action send_goal /parking/pull_in parking_interfaces/action/PullIn '{slot_id: -1}' --feedback
 ```
 
-Inspect `/parking/path` in RViz (`Fixed Frame: odom`) and the local costmap.
+Inspect `/parking/preview_path` and `/parking/path` in RViz (`Fixed Frame: odom`,
+Reliable/Transient Local QoS) and the local costmap. Read `/parking/status` for
+explicit HANDOFF, WAITING_FOR_STOP, BUILDING_PATH, and execution states.
 A rejected maneuver reports its reason instead of searching for a detour.
 
 After success **or failure**, the BT holds with lane following disabled. It does
@@ -196,3 +202,23 @@ ROS routing integration using the real mux/bridge with a fake controller on an
 isolated DDS domain. Source the built mapping_cpp/lane_change overlay to run the
 routing tests. These do not establish vehicle tracking performance: validate the
 maneuver in Gazebo before hardware use.
+
+## Preventing lane following from entering a bay
+
+The running `centerline` node is from `path_generation_cpp`. It now prefers a
+yellow-divider candidate with at least `yellow_min_span` (2 m) of support
+starting within the near field. `yellow_max_gap` (3 m) joins dashed markings.
+Conflicting white bay edges are not blended into that candidate. Curved yellow
+dividers remain curved; insufficient yellow support retains white-line fallback.
+Rebuild `path_generation_cpp` and restart `centerline`/the perception stack to
+load this correction. Restart the test on the road before the opening, rather
+than inside a bay reached under the previous lane path.
+
+The default `max_width` is 4 m to exclude the approximately 6 m parallel bay.
+Automatic selection tries eligible slots in distance order until a checked
+approach fits. Explicit slot IDs never silently select a different slot.
+Readiness diagnostics include slot-local start coordinates, turning radius,
+rejection counts for kinematics/corridor/other bays/costmap, and a rejected
+footprint location. Collision checks use lethal cells under the full padded
+footprint; inflated centre-position costs are not counted as a second robot
+radius. Unknown cells remain blocked.

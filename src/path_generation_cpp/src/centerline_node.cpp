@@ -111,6 +111,12 @@ class CenterlineNode : public rclcpp::Node {
     p.max_width_update = d("max_width_update", p.max_width_update);
     p.min_offset_fraction = d("min_offset_fraction", p.min_offset_fraction);
     p.yellow_gate_fraction = d("yellow_gate_fraction", p.yellow_gate_fraction);
+    
+    // ** 
+    p.prefer_yellow = declare_parameter<bool>("prefer_yellow", p.prefer_yellow);
+    p.yellow_min_span = d("yellow_min_span", p.yellow_min_span);
+    p.yellow_max_gap = d("yellow_max_gap", p.yellow_max_gap);
+    // **
     p.path_spacing = d("path_spacing", p.path_spacing);
     p.path_start = d("path_start", p.path_start);
     p.final_smooth_window = i("final_smooth_window", p.final_smooth_window);

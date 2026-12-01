@@ -430,8 +430,16 @@ void CenterlineGenerator::yellowCandidates(const std::vector<Point2>& yellow,
     x[i] = yellow[i].x;
     y[i] = yellow[i].y;
   }
-  const std::vector<char> keep = yellowGate(x, y);
-
+  // **
+  std::vector<char> keep = yellowGate(x, y);
+  if (p_.prefer_yellow) {
+    // White-edge memory may already be contaminated by a bay opening. Do not
+    // use that same memory to discard the visible road divider.
+    for (std::size_t i=0; i<x.size(); ++i)
+      keep[i] = std::isfinite(x[i]) && std::isfinite(y[i]) && x[i]>=0 && x[i]<=p_.max_range &&
+                (x[i]>p_.near_field_range || std::abs(y[i])<=p_.max_road_width/2);
+  }
+// **
   Vec gx, gy;
   for (std::size_t i = 0; i < x.size(); ++i) {
     if (keep[i]) {
@@ -441,7 +449,16 @@ void CenterlineGenerator::yellowCandidates(const std::vector<Point2>& yellow,
   }
   if (gx.size() < 3) return;
 
-  const LineSplit ls = splitLines(gx, gy);
+  //  **  Yellow is dashed: join spatially adjacent dashes, not just paint pixels.
+  LineSplit ls;
+  int begin=0;
+  for (int i=1; i<=static_cast<int>(gx.size()); ++i) {
+    if (i==static_cast<int>(gx.size()) ||
+        std::hypot(gx[i]-gx[i-1],gy[i]-gy[i-1]) > p_.yellow_max_gap) {
+      ls.start.push_back(begin); ls.count.push_back(i-begin); begin=i;
+    }
+  }
+  // **
   for (std::size_t l = 0; l < ls.start.size(); ++l) {
     const auto s = static_cast<std::ptrdiff_t>(ls.start[l]);
     const auto c = static_cast<std::ptrdiff_t>(ls.count[l]);
@@ -827,7 +844,7 @@ Result CenterlineGenerator::generate(const std::vector<Point2>& white,
     }
   }
 
-  if ((near[0].empty() || near[1].empty()) && !yellow.empty()) {
+  if (!yellow.empty()) {
     std::vector<Candidate> cands;
     yellowCandidates(yellow, cands);
     for (Candidate& cand : cands) yel[idx(cand.lane)].push_back(std::move(cand));
@@ -837,6 +854,18 @@ Result CenterlineGenerator::generate(const std::vector<Point2>& white,
   auto select = [&](Side s) {
     std::vector<const Candidate*> out;
     const auto i = idx(s);
+    // ** added while doing parking
+    if (p_.prefer_yellow) {
+      for (const Candidate& c : yel[i]) {
+        if (!c.radial.empty() && c.radial.front()<=p_.near_field_range &&
+            c.radial.back()-c.radial.front()>=p_.yellow_min_span)
+          out.push_back(&c);
+      }
+      // Do not blend a verified divider with a conflicting parking edge.
+      // Keep the supported curved divider shape; this is not a straight-line override.
+      if (!out.empty()) return out;
+    }
+    // **
     for (const Candidate& c : (near[i].empty() ? yel[i] : near[i])) out.push_back(&c);
     for (const Candidate& c : far[i]) out.push_back(&c);
     return out;

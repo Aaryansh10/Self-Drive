@@ -52,9 +52,11 @@ def test_costmap_checks_polygon_interior_unknown_and_bounds():
     grid=(1.,10,10,(0.,0.,0.),data)
     polygon=[(2.1,2.1),(5.9,2.1),(5.9,5.9),(2.1,5.9)]
     assert grid_free(polygon,grid)
-    for cost in (-1,99,100):
+    for cost in (-1,100):
         data[4*10+4]=cost
         assert not grid_free(polygon,grid)
+    data[44]=99
+    assert grid_free(polygon,grid)  # full footprint already accounts for robot size
     data[44]=0
     assert not grid_free([(-.1,0.),(1.,0.),(1.,1.),(-.1,1.)],grid)
 
@@ -74,3 +76,17 @@ def test_turn_can_finish_inside_mouth_when_footprint_fits():
     path=generate_path(start,TARGET,.768,DIMS)
     assert any(x>0 and abs(yaw)>.01 for x,y,yaw in path)
     assert all(pose_valid(p,TARGET,start,(),DIMS,.15,3.) for p in path)
+
+
+@pytest.mark.parametrize('side',[-1,1])
+def test_exact_radius_turn_fits_normal_side_on_approach(side):
+    start=(-1.5,side*3.,-side*math.pi/2)
+    path=generate_path(start,TARGET,.768,DIMS)
+    assert path[0]==pytest.approx(start)
+    assert path[-1]==pytest.approx((.768,0.,0.))
+    for a,b in zip(path,path[1:]):
+        step=math.dist(a[:2],b[:2])
+        assert 0 < step <= .031
+        angle=abs(math.atan2(math.sin(b[2]-a[2]),math.cos(b[2]-a[2])))
+        assert angle/step<=1/1.5+.001
+        assert pose_valid(b,TARGET,start,(),DIMS,.15,3.)
