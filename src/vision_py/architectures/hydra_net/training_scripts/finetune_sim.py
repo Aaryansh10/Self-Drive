@@ -4,6 +4,9 @@ Fine-tune the BDD-pretrained HydraNet on the sim dataset.
   seg classes (4): background, white_lane, yellow_lane, stop_line
   objects     (5): barrel, tire, pothole, sign (valid STOP sign), pedestrian
 
+With --classifier_only, train only det_head.cls_pred from a sim checkpoint;
+all other parameters and BatchNorm statistics stay frozen. Best = val mAP@0.5.
+
 Stage A (first --freeze_epochs epochs): backbone + neck frozen (BatchNorm in eval mode too),
         only the heads are trained.
 Stage B (rest): everything trains; backbone/neck LR = --backbone_lr_mult x head LR.
@@ -195,6 +198,7 @@ def save_best(path, model, epoch, metrics, args):
         "epoch": epoch, "val_metrics": metrics,
         "num_seg_classes": NUM_SEG, "num_obj_classes": NUM_OBJ,
         "seg_classes": SIM_SEG_CLASSES, "obj_classes": SIM_OBJ_CLASSES,
+        "classifier_only": args.classifier_only,
         "model_variant": args.model_variant,
         "model_kwargs": MODEL_VARIANTS[args.model_variant],
     }, path)
@@ -207,6 +211,7 @@ def save_last(path, model, optimizer, mt_loss, scaler, next_epoch, step, best_sc
         "scaler": scaler.state_dict(), "next_epoch": next_epoch, "step": step,
         "best_score": best_score,
         "num_seg_classes": NUM_SEG, "num_obj_classes": NUM_OBJ,
+        "classifier_only": args.classifier_only,
         "model_variant": args.model_variant,
     }, path)
 
@@ -224,6 +229,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True, help="sim folder containing images/ and labels/")
     ap.add_argument("--pretrained", default=None, help="BDD checkpoint to start from")
+    ap.add_argument("--classifier_only", action="store_true",
+                    help="train only det_head.cls_pred; requires a sim checkpoint")
     ap.add_argument("--no_cls_transfer", action="store_true")
     ap.add_argument("--out", default="sim_finetuned.pt")
     ap.add_argument("--resume", default=None)
@@ -240,6 +247,8 @@ def main():
     ap.add_argument("--patience", type=int, default=5)
     ap.add_argument("--min_delta", type=float, default=1e-3)
     ap.add_argument("--num_workers", type=int, default=8)
+    ap.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto",
+                    help="use cuda to require a GPU instead of falling back to CPU")
     ap.add_argument("--no_oversample", action="store_true")
     ap.add_argument("--val_frac", type=float, default=0.10)
     ap.add_argument("--test_frac", type=float, default=0.10)
@@ -247,11 +256,19 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
+    if args.classifier_only and not (args.pretrained or args.resume):
+        ap.error("--classifier_only requires --pretrained SIM_CHECKPOINT or --resume")
+
     torch.manual_seed(args.seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if args.device == "cuda" and not torch.cuda.is_available():
+        ap.error("--device cuda requested but CUDA is unavailable. Check nvidia-smi, "
+                 "the PyTorch CUDA build, and container GPU access (--gpus all).")
+    device = torch.device(("cuda" if torch.cuda.is_available() else "cpu")
+                          if args.device == "auto" else args.device)
     use_amp = device.type == "cuda"
     if device.type == "cuda":
         torch.backends.cudnn.benchmark = True
+        print(f"GPU: {torch.cuda.get_device_name(device)}")
     last_path = args.out.replace(".pt", "_last.pt")
     img_size = (args.img_h, args.img_w)
     print(f"device {device} | out {args.out} | last {last_path}")
@@ -268,37 +285,57 @@ def main():
     persistent = args.num_workers > 0
     train_loader = DataLoader(train_set, batch_size=args.batch_size, sampler=sampler,
                               shuffle=(sampler is None), num_workers=args.num_workers,
-                              collate_fn=sim_collate_fn, drop_last=True, pin_memory=True,
+                              collate_fn=sim_collate_fn, drop_last=True, pin_memory=use_amp,
                               persistent_workers=persistent)
     val_loader = DataLoader(val_set, batch_size=args.batch_size, shuffle=False,
                             num_workers=args.num_workers, collate_fn=sim_collate_fn,
-                            pin_memory=True, persistent_workers=persistent)
-    class_w = seg_class_weights(train_set, device)
+                            pin_memory=use_amp, persistent_workers=persistent)
+    class_w = None if args.classifier_only else seg_class_weights(train_set, device)
 
     # ---- model
     model = build_hydranet(args.model_variant, input_size=img_size,
                            num_seg_classes=NUM_SEG, num_obj_classes=NUM_OBJ).to(device)
     if args.pretrained and not args.resume:
-        load_pretrained(model, args.pretrained, transfer_cls=not args.no_cls_transfer)
+        if args.classifier_only:
+            ck = torch.load(args.pretrained, map_location="cpu", weights_only=False)
+            if ck.get("obj_classes", SIM_OBJ_CLASSES) != SIM_OBJ_CLASSES:
+                raise ValueError("Classifier-only training requires the sim class order")
+            model.load_state_dict(ck["full_state_dict"], strict=True)
+            print(f"Loaded complete sim model from {args.pretrained}")
+        else:
+            load_pretrained(model, args.pretrained, transfer_cls=not args.no_cls_transfer)
     strides_per_point = build_strides_per_point(
         args.img_h, args.img_w, model.det_head.strides).to(device)
 
     mt_loss = MultiTaskLoss(task_names=("seg", "cls", "reg", "ctr")).to(device)
-    backbone_params = list(model.backbone.parameters()) + list(model.neck.parameters())
-    head_params = (list(model.seg_head.parameters()) + list(model.det_head.parameters())
-                   + list(mt_loss.parameters()))
-    optimizer = torch.optim.AdamW(
-        [{"params": head_params}, {"params": backbone_params}],
-        lr=args.lr, weight_decay=args.weight_decay)
-    lr_mults = [1.0, args.backbone_lr_mult]
+    if args.classifier_only:
+        model.requires_grad_(False)
+        model.det_head.cls_pred.requires_grad_(True)
+        mt_loss.requires_grad_(False)
+        optimizer = torch.optim.AdamW(model.det_head.cls_pred.parameters(),
+                                      lr=args.lr, weight_decay=args.weight_decay)
+        lr_mults = [1.0]
+        print("Trainable parameters:", [n for n, p in model.named_parameters() if p.requires_grad])
+    else:
+        backbone_params = list(model.backbone.parameters()) + list(model.neck.parameters())
+        head_params = (list(model.seg_head.parameters()) + list(model.det_head.parameters())
+                       + list(mt_loss.parameters()))
+        optimizer = torch.optim.AdamW(
+            [{"params": head_params}, {"params": backbone_params}],
+            lr=args.lr, weight_decay=args.weight_decay)
+        lr_mults = [1.0, args.backbone_lr_mult]
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     steps_per_epoch = len(train_loader)
+    if steps_per_epoch == 0:
+        raise ValueError("No training batches; reduce --batch_size")
     total_steps = args.epochs * steps_per_epoch
     start_epoch, step, best_score, bad_epochs = 0, 0, -1.0, 0
     
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
+        if ck.get("classifier_only", False) != args.classifier_only:
+            raise ValueError("Resume mode differs from checkpoint; use --pretrained for a new run")
         model.load_state_dict(ck["full_state_dict"])
         optimizer.load_state_dict(ck["optimizer"])
         mt_loss.load_state_dict(ck["mt_loss"])
@@ -308,25 +345,31 @@ def main():
         print(f"Resumed from {args.resume}: epoch {start_epoch + 1}, step {step}, best score {best_score:.4f}")
 
     print(f"train {len(train_set)} imgs ({steps_per_epoch} steps/epoch) | val {len(val_set)} imgs | "
-          f"epochs {args.epochs} (heads-only for first {args.freeze_epochs})")
+          f"epochs {args.epochs} | classifier_only={args.classifier_only}")
 
     state = {"step": step, "epoch": start_epoch}
     try:
         for epoch in range(start_epoch, args.epochs):
             state["epoch"] = epoch
-            frozen = epoch < args.freeze_epochs
-            set_backbone_frozen(model, frozen)
-            if epoch == args.freeze_epochs:
-                print(f"\n>>> unfreezing backbone + neck (LR x{args.backbone_lr_mult})")
+            if args.classifier_only:
+                model.eval()  # Freeze all BatchNorm buffers as well as parameters.
+                model.det_head.cls_pred.train()
+                mode = "classifier only"
+            else:
+                frozen = epoch < args.freeze_epochs
+                set_backbone_frozen(model, frozen)
+                if epoch == args.freeze_epochs:
+                    print(f"\n>>> unfreezing backbone + neck (LR x{args.backbone_lr_mult})")
+                model.train()
+                if frozen:
+                    model.backbone.eval()
+                    model.neck.eval()
+                mode = "heads only" if frozen else "full"
 
-            model.train()
-            if frozen:                      # keep BN running stats of the pretrained backbone untouched
-                model.backbone.eval()
-                model.neck.eval()
-
-            print(f"\nEpoch {epoch + 1}/{args.epochs} [{'heads only' if frozen else 'full'}]")
+            print(f"\nEpoch {epoch + 1}/{args.epochs} [{mode}]")
             t0 = time.time()
-            run = {k: 0.0 for k in ("seg", "cls", "reg", "ctr", "total")}
+            run = {k: 0.0 for k in (("cls", "total") if args.classifier_only
+                                   else ("seg", "cls", "reg", "ctr", "total"))}
             n = 0
             for batch in train_loader:
                 state["step"] = step
@@ -342,9 +385,18 @@ def main():
                 optimizer.zero_grad(set_to_none=True)
                 with torch.amp.autocast("cuda", enabled=use_amp):
                     out = model(images)
-                losses = compute_losses(out, seg_masks, gt_boxes, gt_labels,
-                                        strides_per_point, class_w)
-                total, _ = mt_loss(losses)
+                if args.classifier_only:
+                    det = out["detection"]
+                    cls_t, _, _, pos_mask = assign_targets_batch(
+                        det["points"].float(), strides_per_point, gt_boxes, gt_labels, NUM_OBJ)
+                    total = sigmoid_focal_loss(
+                        det["cls_logits"].float(), cls_t, reduction="sum"
+                    ) / pos_mask.sum().clamp(min=1).float()
+                    losses = {"cls": total}
+                else:
+                    losses = compute_losses(out, seg_masks, gt_boxes, gt_labels,
+                                            strides_per_point, class_w)
+                    total, _ = mt_loss(losses)
 
                 if not torch.isfinite(total):
                     print(f"  [warn] non-finite loss, skipping batch {batch['names']}: "
@@ -358,7 +410,7 @@ def main():
                 scaler.step(optimizer)
                 scaler.update()
 
-                for k in ("seg", "cls", "reg", "ctr"):
+                for k in losses:
                     run[k] += losses[k].item()
                 run["total"] += total.item()
                 n += 1
@@ -369,7 +421,7 @@ def main():
 
             state["step"] = step
             m = evaluate_model(model, val_loader, device, NUM_SEG, NUM_OBJ, args.img_h, args.img_w)
-            score = 0.5 * m["fg_miou"] + 0.5 * m["map50"]
+            score = m["map50"] if args.classifier_only else 0.5 * m["fg_miou"] + 0.5 * m["map50"]
             print(f"  train: " + " ".join(f"{k} {v / max(1, n):.4f}" for k, v in run.items()))
             print(fmt_val(m))
             print(f"  score {score:.4f} | epoch time {(time.time() - t0) / 60:.1f} min")
@@ -379,7 +431,7 @@ def main():
                 save_best(args.out, model, epoch, {k: m[k] for k in
                           ("seg_iou", "fg_miou", "ap50", "ap75", "map50", "map75")}, args)
                 print(f"  saved new best -> {args.out}")
-            elif epoch >= args.freeze_epochs:   # patience only counts once everything is training
+            elif args.classifier_only or epoch >= args.freeze_epochs:
                 bad_epochs += 1
                 print(f"  no improvement ({bad_epochs}/{args.patience}, best {best_score:.4f})")
 

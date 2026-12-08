@@ -4,6 +4,8 @@ Evaluate a sim-finetuned HydraNet checkpoint on a labeled sim split.
 Outputs per image:
   1) <name>_pred_img.jpg  : Image with predicted (orange) & GT (green) bounding boxes.
   2) <name>_pred_seg.jpg  : Pure segmentation mask on a black background.
+  3) <name>_original.jpg : Unannotated image resized to the network input size.
+  4) <name>_comparison.jpg : Original, detection, segmentation from left to right.
 
 Run from the hydra_net folder:
 
@@ -52,7 +54,9 @@ def draw_predictions(image_t, pred_seg, pboxes, pscores, plabels, gboxes, glabel
     img = image_t.cpu().numpy().transpose(1, 2, 0) * IMAGENET_STD + IMAGENET_MEAN
     img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
     
-    pil_det = Image.fromarray(img)
+    pil_original = Image.fromarray(img)
+    pil_original.save(f"{base_path}_original.jpg")
+    pil_det = pil_original.copy()
     d = ImageDraw.Draw(pil_det)
 
     # Ground-truth boxes (Green)
@@ -79,6 +83,19 @@ def draw_predictions(image_t, pred_seg, pboxes, pscores, plabels, gboxes, glabel
 
     pil_seg = Image.fromarray(seg_canvas)
     pil_seg.save(f"{base_path}_pred_seg.jpg")
+
+    header_h = 32
+    comparison = Image.new("RGB", (3 * w, h + header_h), (25, 25, 25))
+    title_draw = ImageDraw.Draw(comparison)
+    panels = (
+        (pil_original, "Original (resized)"),
+        (pil_det, "Detection: orange = prediction, green = ground truth"),
+        (pil_seg, "Segmentation: white/yellow lanes, red stop line"),
+    )
+    for i, (panel, title) in enumerate(panels):
+        comparison.paste(panel, (i * w, header_h))
+        title_draw.text((i * w + 8, 10), title, fill="white")
+    comparison.save(f"{base_path}_comparison.jpg", quality=95)
 
 
 def main():
