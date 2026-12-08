@@ -12,6 +12,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <vision_interfaces/msg/detection_array.hpp>
 
+#include "vision_cpp/sign_verifier.hpp"
 #include "vision_cpp/gpu_pipeline.hpp"
 #include "vision_cpp/ipm.hpp"
 #include "vision_cpp/model_helpers.hpp"
@@ -45,6 +46,8 @@ class VisionNode : public rclcpp::Node {
   int profile_period_;
 
   // GPU side
+  std::unique_ptr<SignVerifier> sign_verifier_;
+  int stop_sign_id_ = 0, unknown_sign_id_ = 0;
   std::unique_ptr<TrtEngine> engine_;
   std::unique_ptr<GpuPipeline> pipe_;
 
