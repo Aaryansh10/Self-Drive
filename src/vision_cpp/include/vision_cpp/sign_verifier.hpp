@@ -35,7 +35,7 @@ struct SignVerifierConfig {
   std::string target_word = "STOP";
   std::vector<std::string> negative_words{"SOUP", "IGVC"};   // known decoys: used to break ties on garbled reads
   std::string tessdata_path;                                 // "" -> TESSDATA_PREFIX / system default
-  int min_crop_px = 24;        // box height (camera pixels) needed before OCR is attempted
+  int min_crop_px = 20;        // box height (camera pixels) needed before OCR is attempted
   int ocr_every_n = 2;         // frames between reads of a still-undecided track (x4 once decided)
   int confirm_votes = 2;       // STOP reads needed (and they must outnumber the others)
   int reject_votes = 2;        // other-word reads needed to mark a track as a decoy
