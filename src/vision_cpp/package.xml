@@ -12,6 +12,9 @@
   <depend>std_msgs</depend>
   <depend>vision_interfaces</depend>
   <depend>libopencv-dev</depend>
+  <depend>libtesseract-dev</depend>
+  <depend>libleptonica-dev</depend>
+  <exec_depend>tesseract-ocr-eng</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

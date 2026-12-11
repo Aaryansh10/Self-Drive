@@ -29,8 +29,13 @@ find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(vision_interfaces REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc videoio)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc videoio imgcodecs)
 find_package(CUDAToolkit REQUIRED)
+find_package(Threads REQUIRED)
+
+# Tesseract OCR (reads the word on the sign crops)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(TESSERACT REQUIRED IMPORTED_TARGET tesseract lept)
 
 # TensorRT lookup
 find_path(TENSORRT_INCLUDE_DIR NvInfer.h
@@ -65,9 +70,15 @@ target_include_directories(vision_core PUBLIC
 target_link_libraries(vision_core PUBLIC CUDA::cudart ${TENSORRT_LIB} ${TENSORRT_ONNX_LIB})
 set_target_properties(vision_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Sign OCR verifier: separate from vision_core so build_engine / the recorder don't need Tesseract.
+add_library(vision_sign STATIC src/sign_verifier.cpp)
+target_include_directories(vision_sign PUBLIC ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(vision_sign PUBLIC vision_core ${OpenCV_LIBS} PkgConfig::TESSERACT Threads::Threads)
+set_target_properties(vision_sign PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # Executables
 add_executable(vision_node src/vision_node.cpp src/vision_main.cpp)
-target_link_libraries(vision_node vision_core)
+target_link_libraries(vision_node vision_core vision_sign)
 ament_target_dependencies(vision_node rclcpp sensor_msgs std_msgs vision_interfaces)
 
 add_executable(hydranet_recorder_node src/hydranet_recorder_node.cpp)

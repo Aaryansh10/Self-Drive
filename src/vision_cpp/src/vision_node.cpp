@@ -68,6 +68,24 @@ VisionNode::VisionNode() : rclcpp::Node("vision") {
   declare_parameter("min_perimeter", 50);
   declare_parameter("cuda_graph", true);
 
+  // Sign verification by OCR (IGVC: all signs look alike, only the printed word differs).
+  declare_parameter("sign_ocr_enable", true);
+  declare_parameter("sign_class_name", "sign");          // detection class that covers every sign
+  declare_parameter("sign_target_word", "STOP");
+  declare_parameter("sign_negative_words", std::vector<std::string>{"SOUP", "IGVC"});
+  declare_parameter("sign_tessdata_path", "");
+  declare_parameter("sign_min_height_px", 24);           // camera pixels; below this OCR is not attempted
+  declare_parameter("sign_ocr_every_n", 2);
+  declare_parameter("sign_confirm_votes", 2);
+  declare_parameter("sign_reject_votes", 2);
+  declare_parameter("sign_min_word_conf", 40);
+  declare_parameter("sign_max_edit", 1);
+  declare_parameter("sign_track_ttl", 20);
+  declare_parameter("stop_sign_class_id", -1);           // class_id published for a confirmed stop sign (-1 -> n_classes)
+  declare_parameter("unknown_sign_class_id", -1);        // class_id for a sign that is not (yet) a confirmed stop (-1 -> n_classes+1)
+  declare_parameter("sign_verbose", false);
+  declare_parameter("sign_debug_dir", "");               // dump crops + OCR input + reads for tuning
+
   declare_parameter("spin_wait", true);        // busy-wait on the GPU: lowest latency, burns one core
   declare_parameter("lock_memory", true);      // mlockall: no page faults in the hot path
   declare_parameter("rt_priority", 0);         // SCHED_FIFO priority for the image thread (0 = off)
@@ -149,6 +167,38 @@ VisionNode::VisionNode() : rclcpp::Node("vision") {
   dets_.reserve(static_cast<size_t>(max_dets_) + 8);
   det_scratch_.idx.reserve(kMaxCand);
   det_scratch_.keep.reserve(kMaxCand);
+
+  // ---- sign verifier (OCR) ----------------------------------------------------------------------
+  if (P("sign_ocr_enable").as_bool()) {
+    const std::string cname = P("sign_class_name").as_string();
+    const auto it = std::find(class_names_.begin(), class_names_.end(), cname);
+    if (it == class_names_.end()) {
+      RCLCPP_WARN(get_logger(), "sign_class_name '%s' not in class_names: sign OCR disabled (signs pass unverified)", cname.c_str());
+    } else {
+      SignVerifierConfig sc;
+      sc.sign_class = static_cast<int>(it - class_names_.begin());
+      sc.target_word = P("sign_target_word").as_string();
+      sc.negative_words = P("sign_negative_words").as_string_array();
+      sc.tessdata_path = P("sign_tessdata_path").as_string();
+      sc.min_crop_px = static_cast<int>(P("sign_min_height_px").as_int());
+      sc.ocr_every_n = static_cast<int>(P("sign_ocr_every_n").as_int());
+      sc.confirm_votes = static_cast<int>(P("sign_confirm_votes").as_int());
+      sc.reject_votes = static_cast<int>(P("sign_reject_votes").as_int());
+      sc.min_word_conf = static_cast<int>(P("sign_min_word_conf").as_int());
+      sc.max_edit = static_cast<int>(P("sign_max_edit").as_int());
+      sc.track_ttl = static_cast<int>(P("sign_track_ttl").as_int());
+      stop_sign_id_ = static_cast<int>(P("stop_sign_class_id").as_int());
+      unknown_sign_id_ = static_cast<int>(P("unknown_sign_class_id").as_int());
+      if (stop_sign_id_ < 0) stop_sign_id_ = static_cast<int>(class_names_.size());
+      if (unknown_sign_id_ < 0) unknown_sign_id_ = static_cast<int>(class_names_.size()) + 1;
+      sc.verbose = P("sign_verbose").as_bool();
+      sc.debug_dir = P("sign_debug_dir").as_string();
+      sc.log = log;
+      sign_verifier_ = std::make_unique<SignVerifier>(sc);  // throws if Tesseract / tessdata is missing
+      RCLCPP_INFO(get_logger(), "Sign OCR on: '%s' boxes are published as stop_sign (id %d) once they read '%s', otherwise as unknown (id %d)",
+                  cname.c_str(), stop_sign_id_, sc.target_word.c_str(), unknown_sign_id_);
+    }
+  }
 
   // ---- ROS interfaces ---------------------------------------------------------------------------
   // The image callback gets its own mutually-exclusive group and thread, so IMU / camera-info are
@@ -253,6 +303,11 @@ void VisionNode::img_cb(sensor_msgs::msg::Image::ConstSharedPtr msg) {
 
   select_detections(r, nms_iou_, max_dets_, 1.f, 1.f, in_w_, in_h_, 2.f, det_scratch_, dets_);
 
+  // Classify every sign box by the word printed on it (non-blocking: OCR runs on a worker thread).
+  // `msg` is the full-resolution camera frame; dets_ are in model-input coordinates.
+  static thread_local std::vector<SignStatus> sign_status;
+  if (sign_verifier_) sign_verifier_->process(dets_, sign_status, msg->data.data(), w, h, stride, ch, bgr, in_w_, in_h_);
+
   // Publish every cleaned lane pixel (optionally subsampled), with no thinning or
   // fixed-capacity compaction that could truncate dense lane markings.
   vw_.clear(); uw_.clear(); vy_.clear(); uy_.clear();
@@ -288,6 +343,20 @@ void VisionNode::img_cb(sensor_msgs::msg::Image::ConstSharedPtr msg) {
     auto& d = det_msg_.detections[i];
     d.class_id = dets_[i].label;
     d.class_name = class_names_[static_cast<size_t>(dets_[i].label)];
+    if (sign_verifier_ && i < sign_status.size()) {
+      switch (sign_status[i]) {
+        case SignStatus::Stop:  // read as STOP
+          d.class_id = stop_sign_id_;
+          d.class_name = "stop_sign";
+          break;
+        case SignStatus::Pending:  // not read yet
+        case SignStatus::Decoy:    // read as another word
+          d.class_id = unknown_sign_id_;
+          d.class_name = "unknown";
+          break;
+        case SignStatus::NotSign: break;
+      }
+    }
     d.score = dets_[i].score;
     d.x1 = dets_[i].x1;
     d.y1 = dets_[i].y1;
