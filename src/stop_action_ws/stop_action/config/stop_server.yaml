@@ -7,6 +7,7 @@ stop_action_server:
     cmd_vel_topic: /cmd_vel             # sole actuator publisher; navigation enters via drive_cmd_topic
     drive_cmd_topic: /cmd_vel_drive
     lane_detections_topic: /detections_lane
+    sign_real_threshold: 0.5           # minimum OCR authenticity; keep aligned with BT
     detection_timeout: 1.0             # stale lane data never releases a stopped robot
     pedestrian_clear_time: 0.5         # continuous clear observations before release
 

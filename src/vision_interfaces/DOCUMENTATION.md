@@ -92,7 +92,7 @@ Topic names are conventions chosen by nodes, not hardcoded by this interface pac
 
 ### C++ vision
 
-`vision_cpp/src/vision_node.cpp` publishes detection boxes in model-input coordinates and uses a header with the input image timestamp but `ground_frame` as frame ID. Its sign OCR changes class names to `stop_sign` or `unknown`, and can assign IDs beyond the original five model labels. That code currently fills class/score/box fields but does not explicitly populate `is_stop_sign` or `sign_real_prob` from the OCR verdict.
+`vision_cpp/src/vision_node.cpp` publishes detection boxes in model-input coordinates and uses a header with the input image timestamp but `ground_frame` as frame ID. Its sign OCR changes class names to `stop_sign` or `unknown`, and can assign IDs beyond the original five model labels. Confirmed OCR verdicts set `is_stop_sign=true` and `sign_real_prob=1`; all other verdicts reset these fields to false/zero. This is a binary verdict, not calibrated confidence.
 
 Consequently, seeing `class_name='stop_sign'` does not prove every consumer expecting an authenticity score will accept it. The detection producer and BT intersection input need an explicit agreement. The message definition alone cannot enforce it.
 

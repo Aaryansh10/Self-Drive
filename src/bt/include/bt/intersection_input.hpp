@@ -106,7 +106,8 @@ private:
         for (const auto& d : msg.detections) {
             // is_stop_sign may be false for a fake/unknown sign. Its sign class
             // still identifies a detection whose distance was supplied by fusion.
-            if (d.class_name != sign_class_ && !d.is_stop_sign) continue;
+            if (d.class_name != sign_class_ && d.class_name != "stop_sign" &&
+                d.class_name != "unknown" && !d.is_stop_sign) continue;
             if (!std::isfinite(d.score) || d.score < min_score_) continue;
             saw_sign = true;
             if (!d.depth_valid || !std::isfinite(d.distance) || d.distance < 0.0 ||

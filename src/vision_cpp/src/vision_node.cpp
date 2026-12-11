@@ -341,6 +341,8 @@ void VisionNode::img_cb(sensor_msgs::msg::Image::ConstSharedPtr msg) {
   det_msg_.detections.resize(dets_.size());
   for (size_t i = 0; i < dets_.size(); ++i) {
     auto& d = det_msg_.detections[i];
+    d.is_stop_sign = false;
+    d.sign_real_prob = 0.0F;
     d.class_id = dets_[i].label;
     d.class_name = class_names_[static_cast<size_t>(dets_[i].label)];
     if (sign_verifier_ && i < sign_status.size()) {
@@ -348,6 +350,9 @@ void VisionNode::img_cb(sensor_msgs::msg::Image::ConstSharedPtr msg) {
         case SignStatus::Stop:  // read as STOP
           d.class_id = stop_sign_id_;
           d.class_name = "stop_sign";
+          d.is_stop_sign = true;
+          // Binary OCR verdict, not the object detector confidence.
+          d.sign_real_prob = 1.0F;
           break;
         case SignStatus::Pending:  // not read yet
         case SignStatus::Decoy:    // read as another word

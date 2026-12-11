@@ -207,10 +207,9 @@ std::string camera_frame;
         
         auto result = b;
       
-        // This model's "sign" class represents STOP signs; it does not set is_stop_sign.
-        if(b.is_stop_sign || b.class_name == "sign" || b.class_name == "stop_sign") {
-            result.is_stop_sign = true;
-            result.class_name = "stop_sign";
+        // Supply line geometry for sign candidates without changing the OCR verdict.
+        if(b.is_stop_sign || b.class_name == stop_sign_class || b.class_name == "stop_sign" || b.class_name == "unknown") {
+            if (b.is_stop_sign) result.class_name = "stop_sign";
 
             result.n_pts = stop_line_n;
             result.depth_valid = false;  

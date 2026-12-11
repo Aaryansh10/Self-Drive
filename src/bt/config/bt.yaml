@@ -22,8 +22,7 @@ bt:
     same_obstacle_tol: 0.5        # m, id-less matching: distance may grow this much and still be the same obstacle
 
     # Explicit is_stop_sign=true + sign_real_prob >= threshold is required.
-    # The current generic-sign detector does not supply authenticity; connect its
-    # classified DetectionArray through fusion. Both real and fake signs use
+    # Vision OCR supplies a binary authenticity verdict through fusion. Both real and fake signs use
     # Detection2D.distance from this depth-enriched topic (already stop-line depth).
     sign_detections_topic: /detections_depth
     stop_sign_class: sign

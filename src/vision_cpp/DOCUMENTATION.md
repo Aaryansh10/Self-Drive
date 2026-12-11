@@ -168,7 +168,7 @@ Reads below confidence/length criteria are ignored. The target word is compared 
 
 Confirmed signs are published as `stop_sign`; pending/decoy signs as `unknown`. Their IDs default to model-class-count and count+1. Other detections are unchanged. These names/IDs can differ from the model's five-class vocabulary.
 
-**Current integration gap:** `vision_node.cpp` changes class/ID but does not explicitly set `is_stop_sign` and `sign_real_prob` from the verdict. Downstream fusion/BT code uses those fields in its own rules. Validate the complete sign contract instead of assuming OCR class naming alone enables real-sign intersection stopping. See the [interface guide](../vision_interfaces/DOCUMENTATION.md).
+Confirmed OCR verdicts also set `is_stop_sign=true` and `sign_real_prob=1`; other verdicts reset them to false/zero each frame. This is a binary OCR verdict, not calibrated detector confidence. Fusion preserves these fields for downstream validity checks.
 
 ## 7. Complete vision_node parameter reference
 

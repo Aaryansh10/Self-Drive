@@ -32,12 +32,17 @@ def main():
                                 '-p', 'detection_timeout:=0.3'])
     occupied = True
     send_lane = True
+    sign = None
+    stamp_age = 0.0
 
     def pump(duration):
         end = time.monotonic() + duration
         while time.monotonic() < end:
             odom.publish(Odometry())
             msg = DetectionArray()
+            msg.header.stamp = (node.get_clock().now() - rclpy.duration.Duration(seconds=stamp_age)).to_msg()
+            if sign is not None:
+                msg.detections.append(sign)
             if occupied:
                 d = Detection2D()
                 d.class_name = 'pedestrian'
@@ -86,9 +91,40 @@ def main():
         send_lane = True
         pump(0.5)
         assert result.done() and result.result().result.success
+        assert not goal('stop_sign').accepted, 'missing sign accepted'
+        sign = Detection2D(class_name='unknown', depth_valid=True, distance=0.01)
+        pump(0.15)
+        assert not goal('stop_sign').accepted, 'fake sign accepted'
+        sign.class_name = 'stop_sign'
+        pump(0.15)
+        assert not goal('stop_sign').accepted, 'class name alone accepted'
+        sign.is_stop_sign = True
+        for probability in (0.0, 0.49, float('nan'), 1.1):
+            sign.sign_real_prob = probability
+            pump(0.15)
+            assert not goal('stop_sign').accepted, 'invalid authenticity accepted'
+        sign.sign_real_prob = 1.0
+        sign.depth_valid = False
+        pump(0.15)
+        assert not goal('stop_sign').accepted, 'invalid depth accepted'
+        sign.depth_valid = True
+        stamp_age = 2.0
+        pump(0.15)
+        assert not goal('stop_sign').accepted, 'old observation accepted'
+        stamp_age = 0.0
+        pump(0.15)
+        send_lane = False
+        pump(0.4)
+        assert not goal('stop_sign').accepted, 'stale stream accepted'
+        send_lane = True
+        pump(0.15)
+        commands.clear()
+        pump(0.1)
+        assert commands and all(v == 0.5 for v in commands), 'rejection interrupted navigation'
         gh = goal('stop_sign')
         assert gh.accepted
         result = gh.get_result_async()
+        sign = None  # accepted stops survive detection dropout
         pump(1.6)
         assert not result.done(), 'timed stop ended before two seconds'
         pump(0.7)

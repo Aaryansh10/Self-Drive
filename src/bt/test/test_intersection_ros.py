@@ -165,6 +165,11 @@ def main():
         assert len(depth_messages[-1].detections) == 2
         for d in depth_messages[-1].detections:
             assert d.depth_valid and abs(d.distance - 2.5) < 0.001 and d.n_pts == 11
+        real, fake = depth_messages[-1].detections
+        assert real.is_stop_sign and real.class_name == 'stop_sign'
+        assert not fake.is_stop_sign and fake.class_name == 'sign'
+        assert abs(real.sign_real_prob - 0.99) < 1e-5
+        assert abs(fake.sign_real_prob - 0.01) < 1e-5
         stop(fusion)
         processes.remove(fusion)
         node.destroy_subscription(depth_sub)
