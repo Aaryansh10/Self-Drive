@@ -40,6 +40,24 @@ Differences from the python pipeline, by design:
 * All memory (pinned staging, device buffers, TensorRT IO, ROS messages, scratch vectors) is allocated at startup.
 * Engine IO: fp16 everywhere except `boxes` (fp32, fp16 only resolves 0.5 px at x~512+). Engine is rebuilt automatically if missing/stale; force with `rebuild_engine:=true`.
 
+## Inputs Expected
+* **RGB image**: `/stereocamera/image_raw`
+* **Camera intrinsics**: `/stereocamera/camera_info`
+
+## Outputs
+* **White lane lines pointcloud**: 
+  *Topic*: `/` 
+  *Frame*: ``
+* **Yellow lane lines pointcloud**:
+  *Topic*: `/` 
+  *Frame*: ``
+* **Stop line pointcloud**:
+  *Topic*: `/` 
+  *Frame*: ``
+* **Detections array**:
+  *Topic*: `/` 
+  *Frame*: ``
+
 ## Knobs for latency
 `spin_wait` (busy-wait on the GPU), `rt_priority` (SCHED_FIFO), `lock_memory`, `cuda_graph`, `trt_opt_level` (try 4/5 when building), `subsample_step`.
 The `[profile]` log line reports copy / GPU (CUDA events) / wait / CPU tail / publish and camera-stamp -> done latency, without adding GPU syncs.
