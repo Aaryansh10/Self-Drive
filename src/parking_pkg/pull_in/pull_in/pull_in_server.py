@@ -40,7 +40,7 @@ class PullInServer(Node):
                         robot_tilt_tolerance=0.15,
                         # function test / robustness additions
                         target_side='any', allow_partial=True, min_partial_depth=2.5,
-                        partial_min_confidence=0.30, slot_median_samples=5)
+                        partial_min_confidence=0.30, slot_median_samples=5, stop_margin=0.40)
         for key, value in defaults.items():
             self.declare_parameter(key, value)
         self.group = ReentrantCallbackGroup()
@@ -251,6 +251,9 @@ class PullInServer(Node):
                     ('robot_front', 'robot_rear', 'robot_half_width', 'clearance', 'xy_tolerance', 'yaw_tolerance')])
             except ValueError:
                 continue
+
+             # stop short of the back line; never less than the robot's rear + a little, so it is fully inside the mouth
+            distance = max(distance - self.p('stop_margin'), self.p('robot_rear') + 0.3)
             pose = slot.entrance
             q = pose.orientation
             if not all(math.isfinite(v) for v in (pose.position.x, pose.position.y, q.x, q.y, q.z, q.w)):
@@ -267,7 +270,7 @@ class PullInServer(Node):
             dy = b.entrance.position.y - a.entrance.position.y
             lateral = -math.sin(yaw)*dx + math.cos(yaw)*dy
             return abs(lateral) < 0.5*min(a.width, b.width)
-            
+
         candidates = [c for c in candidates
                       if not any(o[1].id != c[1].id and same_bay(c[1], o[1])
                                  and o[1].depth > c[1].depth + 0.5 for o in candidates)]

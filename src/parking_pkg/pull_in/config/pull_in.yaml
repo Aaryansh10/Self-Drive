@@ -30,3 +30,4 @@ pull_in_server:
     min_partial_depth: 2.5
     partial_min_confidence: 0.30
     slot_median_samples: 7     # median of the last N detections before planning (removes jitter)
+    stop_margin: 0.40     # m to stop before the deepest allowed position; raise for more gap
