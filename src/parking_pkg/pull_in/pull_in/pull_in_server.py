@@ -1,4 +1,5 @@
 """One bounded forward path via the mux/bridge; BT owns the parked latch."""
+import collections
 import copy
 import math
 import threading
@@ -36,7 +37,10 @@ class PullInServer(Node):
                         follow_action='/parking/follow_path', costmap_topic='/local_costmap/costmap',
                         minimum_turning_radius=1.5, approach_corridor_width=3.0,
                         path_spacing=0.03, max_tracking_error=0.20, costmap_timeout=1.0,
-                        robot_tilt_tolerance=0.15)
+                        robot_tilt_tolerance=0.15,
+                        # function test / robustness additions
+                        target_side='any', allow_partial=True, min_partial_depth=2.5,
+                        partial_min_confidence=0.30, slot_median_samples=5)
         for key, value in defaults.items():
             self.declare_parameter(key, value)
         self.group = ReentrantCallbackGroup()
@@ -56,6 +60,8 @@ class PullInServer(Node):
         self.idle = False
         self.idle_time = 0.0
         self.odom = None
+        self.slot_hist = {}
+        self.hist_lock = threading.Lock()
         self.odom_clock_warned = False
         self.odom_time = 0.0
         self.tf = Buffer()
@@ -92,6 +98,32 @@ class PullInServer(Node):
 
     def on_slots(self, msg):
         self.slots, self.slot_time = msg, time.monotonic()
+        n = max(int(self.p('slot_median_samples')), 1)
+        with self.hist_lock:
+            live = set()
+            for s in msg.slots:
+                live.add(s.id)
+                q = s.entrance.orientation
+                yaw = math.atan2(2*q.w*q.z, 1-2*q.z*q.z)
+                hist = self.slot_hist.setdefault(s.id, collections.deque(maxlen=n))
+                hist.append((s.entrance.position.x, s.entrance.position.y, yaw, s.width, s.depth))
+            for key in list(self.slot_hist):
+                if key not in live:
+                    del self.slot_hist[key]
+
+    def smooth(self, slot):
+        """Median of the last few detections of this slot id: removes frame-to-frame jitter before planning."""
+        with self.hist_lock:
+            h = list(self.slot_hist.get(slot.id, ()))
+        if len(h) < 3:
+            return slot
+        med = lambda i: sorted(v[i] for v in h)[len(h)//2]
+        yaw = math.atan2(sum(math.sin(v[2]) for v in h), sum(math.cos(v[2]) for v in h))
+        out = copy.deepcopy(slot)
+        out.entrance.position.x, out.entrance.position.y = med(0), med(1)
+        out.entrance.orientation.z, out.entrance.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+        out.width, out.depth = med(3), med(4)
+        return out
 
     def on_idle(self, msg):
         self.idle, self.idle_time = msg.data, time.monotonic()
@@ -115,9 +147,10 @@ class PullInServer(Node):
 
     def robot_pose(self):
         tf = self.tf.lookup_transform('odom', self.p('robot_frame'), Time())
-        age = (self.get_clock().now().nanoseconds-Time.from_msg(tf.header.stamp).nanoseconds)/1e9
-        if not -.1 <= age <= .5:
-            raise RuntimeError('stale robot TF during parking')
+        now = self.get_clock().now().nanoseconds
+        age = (now - Time.from_msg(tf.header.stamp).nanoseconds) / 1e9
+        if not -1.0 <= age <= 2.0:
+            raise RuntimeError(f'stale robot TF during parking (age={age:.2f}s)')
         pose = PoseStamped().pose
         pose.position.x = tf.transform.translation.x
         pose.position.y = tf.transform.translation.y
@@ -147,7 +180,13 @@ class PullInServer(Node):
         for other in copy.deepcopy(self.slots.slots):
             if (other.id != slot.id and other.width > 0 and other.depth > 0 and
                     other.back_seen and other.confidence >= self.p('min_confidence')):
-                other_slots.append((self.planar(other.entrance, source=f'neighbour slot {other.id} entrance'), other.width, other.depth))
+                pose = self.planar(other.entrance, source=f'neighbour slot {other.id} entrance')
+                cx = pose[0] + other.depth/2*math.cos(pose[2])
+                cy = pose[1] + other.depth/2*math.sin(pose[2])
+                lx, ly = local((cx, cy), target[0])
+                if 0 < lx < target[2] and abs(ly) < target[1]/2:
+                    continue        # centre lies inside the target slot: a duplicate of it, not a neighbour
+                other_slots.append((pose, other.width, other.depth))
         inset = local((inside.pose.position.x, inside.pose.position.y), target[0])[0]
         samples = generate_path(start, target, inset, dimensions, self.p('clearance'),
             self.p('minimum_turning_radius'), self.p('approach_corridor_width'),
@@ -187,12 +226,26 @@ class PullInServer(Node):
             raise ValueError('stale slot timestamp')
         transform = self.tf.lookup_transform(msg.header.frame_id, self.p('robot_frame'), Time())
         robot = transform.transform.translation
+        rq = transform.transform.rotation
+        robot_yaw = math.atan2(2*(rq.w*rq.z + rq.x*rq.y), 1-2*(rq.y*rq.y + rq.z*rq.z))
+        side = str(self.p('target_side')).lower()
         candidates = []
-        for slot in msg.slots:
-            if (slot_id >= 0 and slot.id != slot_id) or not slot.back_seen:
+        for slot in (self.smooth(s) for s in msg.slots):
+            if slot_id >= 0 and slot.id != slot_id:
                 continue
-            if not (0 < slot.width <= self.p('max_width') and slot.confidence >= self.p('min_confidence')):
+            if slot.back_seen:
+                confident = slot.confidence >= self.p('min_confidence')
+            else:   # pull-in only needs the two sides and an open mouth; depth is a lower bound
+                confident = (self.p('allow_partial') and slot.depth >= self.p('min_partial_depth')
+                             and slot.confidence >= self.p('partial_min_confidence'))
+            if not (0 < slot.width <= self.p('max_width') and confident):
                 continue
+            if side in ('left', 'right'):   # judge-selected direction, relative to the robot heading
+                dx = slot.entrance.position.x - robot.x
+                dy = slot.entrance.position.y - robot.y
+                lateral = -math.sin(robot_yaw)*dx + math.cos(robot_yaw)*dy      # + = left of the robot
+                if (side == 'left' and lateral < 0.3) or (side == 'right' and lateral > -0.3):
+                    continue
             try:
                 distance = inside_distance(slot.width, slot.depth, *[self.p(k) for k in
                     ('robot_front', 'robot_rear', 'robot_half_width', 'clearance', 'xy_tolerance', 'yaw_tolerance')])
@@ -205,8 +258,25 @@ class PullInServer(Node):
             if abs(q.x) > 1e-3 or abs(q.y) > 1e-3 or abs(q.z*q.z + q.w*q.w - 1) > 0.01:
                 continue
             candidates.append((math.hypot(pose.position.x-robot.x, pose.position.y-robot.y), slot, distance))
+        
+                # Same bay reported twice (cut at a cross-line): keep the deepest version
+        def same_bay(a, b):
+            q = a.entrance.orientation
+            yaw = math.atan2(2*q.w*q.z, 1-2*q.z*q.z)
+            dx = b.entrance.position.x - a.entrance.position.x
+            dy = b.entrance.position.y - a.entrance.position.y
+            lateral = -math.sin(yaw)*dx + math.cos(yaw)*dy
+            return abs(lateral) < 0.5*min(a.width, b.width)
+            
+        candidates = [c for c in candidates
+                      if not any(o[1].id != c[1].id and same_bay(c[1], o[1])
+                                 and o[1].depth > c[1].depth + 0.5 for o in candidates)]
+        
+        
         if not candidates:
-            raise ValueError(f'no complete slot <= {self.p("max_width"):g} m with sufficient clearance; '
+            raise ValueError(f'no eligible slot (side={side}, width<={self.p("max_width"):g} m, '
+                             f'full conf>={self.p("min_confidence"):g} or partial depth>={self.p("min_partial_depth"):g} '
+                             f'conf>={self.p("partial_min_confidence"):g}); '
                              f'{len(msg.slots)} tracked slots: ' + ', '.join(
                                  f'id={s.id} width={s.width:.2f} depth={s.depth:.2f} '
                                  f'confidence={s.confidence:.2f} back_seen={s.back_seen}'

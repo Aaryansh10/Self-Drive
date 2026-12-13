@@ -7,12 +7,13 @@ sec() { printf '\n=== %s ===\n' "$*"; }
 sec "1. nodes (look for DUPLICATES of pull_in_server / slot_detector)"
 ros2 node list 2>&1 | grep -E "pull_in|slot_detector|/bt|path_bridge|lane_path_mux|controller_server|local_costmap" 
 
-sec "2. /parking/available (true only while the bot is ~2.5-8 m BEFORE the slot mouth, slot ahead)"
+sec "2. parking status and availability (green detection alone does not mean a reachable path)"
+timeout 5 ros2 topic echo /parking/status --once --qos-durability transient_local 2>&1
 timeout 5 ros2 topic echo /parking/available --once 2>&1 | head -5
 
 sec "3. slots reaching the server: rate, frame, stamp, content"
 timeout 6 ros2 topic hz /parking/tracked_slots 2>&1 | tail -4
-timeout 5 ros2 topic echo /parking/tracked_slots --once --no-arr 2>&1 | head -40
+timeout 5 ros2 topic echo /parking/tracked_slots --once 2>&1
 ros2 topic info /parking/tracked_slots -v 2>&1 | grep -E "Node name|Reliability|Durability|Publisher count"
 
 sec "4. clocks: all parking nodes must agree on use_sim_time"
@@ -28,7 +29,7 @@ done
 ros2 topic info /local_costmap/costmap -v 2>&1 | grep -E "Node name|Reliability|Durability"
 
 sec "6. odometry + TF the server uses"
-timeout 4 ros2 topic hz /odometry/local 2>&1 | tail -2
+timeout 4 ros2 topic hz /odom 2>&1 | tail -2
 timeout 4 ros2 run tf2_ros tf2_echo odom link_base 2>&1 | head -8
 
 sec "7. Nav2 plugin ids"
@@ -37,4 +38,4 @@ ros2 param get /controller_server goal_checker_plugins 2>&1 | head -2
 
 sec "8. WHAT I STILL NEED BY HAND"
 echo "Copy the last few lines containing 'Parking not ready:' from the pull_in_server terminal."
-echo "They state the exact reason; with that line this output is enough to fix it.".gitignore
+echo "Also copy the FAILED message from /parking/status or the pull_in_server terminal."

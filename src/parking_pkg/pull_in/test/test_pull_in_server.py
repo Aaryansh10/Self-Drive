@@ -24,7 +24,8 @@ def server(statuses):
     handles = []
     for status in statuses:
         handle = Mock(accepted=True)
-        handle.get_result_async.return_value = done(NS(status=status))
+        handle.get_result_async.return_value = done(NS(status=status, result=NS(
+            error_code=104, error_msg='controller could not make progress')))
         handle.cancel_goal_async.return_value = done(NS())
         handles.append(handle)
     goal = Mock(is_cancel_requested=False, request=NS(slot_id=-1))
@@ -73,6 +74,8 @@ def test_path_failure_never_retries_or_reports_success():
     assert result.code == PullIn.Result.FAILED
     assert fake.nav.send_goal_async.call_count == 1
     goal.abort.assert_called_once()
+    assert 'error_code=104' in result.message
+    assert 'controller could not make progress' in result.message
 
 
 def test_tracking_violation_cancels_path():

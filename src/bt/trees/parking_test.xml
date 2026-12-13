@@ -1,0 +1,16 @@
+<root BTCPP_format="4" main_tree_to_execute="ParkingTest">
+  <BehaviorTree ID="ParkingTest">
+    <Sequence>
+      <WaitForTestStart/>
+      <Fallback>
+        <Sequence>
+          <ApproachParkingSlot/>
+          <PullIn/>
+          <RecordParkingResult success="true"/>
+        </Sequence>
+        <RecordParkingResult success="false"/>
+      </Fallback>
+      <ParkingHold/>
+    </Sequence>
+  </BehaviorTree>
+</root>

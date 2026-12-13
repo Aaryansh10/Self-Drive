@@ -473,12 +473,20 @@ class SlotTracker:
                 if i in used:
                     continue
                 dist = np.linalg.norm(d.center - t.slot.center)
-                if dist < bd and line_angle_diff(d.yaw, t.slot.yaw) < 0.3:
+                # Slot headings are directed (mouth -> back), unlike line angles.
+                if (dist < bd and abs(wrap(d.yaw - t.slot.yaw)) < 0.3
+                        and abs(d.width - t.slot.width) < 0.5):
                     best, bd = i, dist
             if best is None:
                 t.misses += 1
                 continue
             used.add(best)
+            if t.slot.back_seen and not dets[best].back_seen:
+                # A partial view cannot move a measured back wall or extend its
+                # depth. Keep the confirmed geometry, but age its evidence so a
+                # stale complete slot cannot remain eligible indefinitely.
+                t.misses += 1
+                continue
             t.hits += 1
             t.misses = 0
             if not t.locked:
@@ -490,8 +498,6 @@ class SlotTracker:
                     s.center, s.depth, s.back_seen = d.center.copy(), d.depth, True
                 elif d.back_seen == s.back_seen:
                     s.depth = (1 - a) * s.depth + a * d.depth
-                else:
-                    s.depth = max(s.depth, d.depth)
                 s.score = (1 - a) * s.score + a * d.score
                 s.corners = s.polygon()
         for i, d in enumerate(dets):

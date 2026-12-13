@@ -1,7 +1,7 @@
 pull_in_server:
   ros__parameters:
     max_width: 4.0
-    min_confidence: 0.6
+    min_confidence: 0.5
     slot_timeout: 2.0
     robot_frame: link_base
     robot_tilt_tolerance: 0.15  # rad; project small suspension roll/pitch onto yaw
@@ -10,16 +10,23 @@ pull_in_server:
     robot_rear: 0.50
     robot_half_width: 0.48
     clearance: 0.15
-    xy_tolerance: 0.08
-    yaw_tolerance: 0.08
+    xy_tolerance: 0.15
+    yaw_tolerance: 0.12
     odom_topic: /odom
     follow_action: /parking/follow_path
     costmap_topic: /local_costmap/costmap
     costmap_timeout: 1.0
-    minimum_turning_radius: 1.5
+    minimum_turning_radius: 1.2   #check if vehicle can handle or els ekeep it 1.5 
     approach_corridor_width: 3.0
     path_spacing: 0.03
-    max_tracking_error: 0.20
+    max_tracking_error: 0.35
     handoff_timeout: 10.0
     stage_timeout: 90.0
     stop_timeout: 5.0
+
+     # function test
+    target_side: any            # left | right | any  (launch arg 'direction' overrides)
+    allow_partial: true         # accept a slot whose back line is not seen yet
+    min_partial_depth: 2.5
+    partial_min_confidence: 0.30
+    slot_median_samples: 7     # median of the last N detections before planning (removes jitter)

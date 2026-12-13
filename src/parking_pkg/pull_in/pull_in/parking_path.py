@@ -132,7 +132,7 @@ def generate_path(start, target, inset, dimensions, clearance=.15,
     # Exact single-turn family: straight approach, constant-radius arc, straight
     # inset. This covers side-on approaches that the cubic control samples miss.
     if 1e-6 < abs(heading) < math.pi-.01:
-        for factor in (1.,1.1,1.25,1.5,2.):
+        for factor in (0.8, 1., 1.1, 1.25, 1.5, 2.):
             radius = turning_radius*factor
             sign = math.copysign(1.,heading)
             arc_dy = sign*radius*(1-math.cos(heading))
@@ -140,7 +140,7 @@ def generate_path(start, target, inset, dimensions, clearance=.15,
             ax = sx+lead*math.cos(heading)
             ay = sy+lead*math.sin(heading)
             end_x = ax+sign*radius*math.sin(heading)
-            if lead < 0 or end_x > inset-.2 or math.cos(heading)<-.05:
+            if lead < 0 or end_x > inset-.2 or math.cos(heading)<-.35:
                 rejected['kinematics'] += 1
                 continue
             path = []
@@ -188,7 +188,7 @@ def generate_path(start, target, inset, dimensions, clearance=.15,
                     ddy = 6*(u*(p2[1]-2*p1[1]+p0[1])+t*(p3[1]-2*p2[1]+p1[1]))
                     speed = math.hypot(dx,dy)
                     # No backward travel, loops or overshoot in the approach.
-                    if speed < 1e-8 or dx < -1e-8 or sy*dy > 1e-8 or abs(dx*ddy-dy*ddx)/speed**3 > 1/turning_radius:
+                    if speed < 1e-8 or dx < -0.35*speed or sy*dy > 1e-8 or abs(dx*ddy-dy*ddx)/speed**3 > 1/turning_radius:
                         valid = False; break
                     wx, wy = world((x,y), origin)
                     path.append((wx,wy,origin[2]+math.atan2(dy,dx)))

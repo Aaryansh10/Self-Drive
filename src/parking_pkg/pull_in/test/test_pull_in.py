@@ -3,15 +3,17 @@ import pytest
 from pull_in.pull_in_geometry import inside_distance
 
 
-def test_full_footprint_clears_entrance_and_back():
-    distance = inside_distance(3.0, 2.5, 0.5, 0.5, 0.48, 0.15, 0.2, 0.1)
+@pytest.mark.parametrize('depth', [2.5, 4., 6.])
+def test_full_footprint_clears_entrance_and_back(depth):
+    distance = inside_distance(3.0, depth, 0.5, 0.5, 0.48, 0.15, 0.2, 0.1)
+    assert distance == pytest.approx(depth - 0.5 - 0.48*math.sin(0.1) - 0.35)
     for yaw in (-0.1, 0, 0.1):
         for x in (-0.5, 0.5):
             for y in (-0.48, 0.48):
                 px = distance + x*math.cos(yaw) - y*math.sin(yaw)
                 py = x*math.sin(yaw) + y*math.cos(yaw)
                 assert px - 0.2 >= 0.15
-                assert px + 0.2 <= 2.5 - 0.15
+                assert px + 0.2 <= depth - 0.15
                 assert abs(py) + 0.2 <= 1.5 - 0.15
 
 

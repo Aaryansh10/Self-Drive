@@ -18,7 +18,8 @@ def inside_distance(width, depth, front, rear, half_width, clearance, xy_toleran
     maximum = depth - front - longitudinal_extra - margin
     if minimum > maximum:
         raise ValueError("slot too shallow for footprint and clearance")
-    return minimum
+    # Stop deep inside while retaining back clearance at the accepted pose error.
+    return maximum
 
 
 def planar_yaw(quaternion, max_tilt=0.002):

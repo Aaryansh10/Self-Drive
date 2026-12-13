@@ -263,12 +263,14 @@ class SlotDetector(Node):
         if len(pts) < 20:
             return
         cap = int(self.get_parameter("max_points").value)
+        evidence = pts
         if len(pts) > cap:
-            pts = pts[self.rng.choice(len(pts), cap, replace=False)]
+            # Identical map input must not randomly alternate full/partial slots.
+            pts = pts[np.random.default_rng(self.p.seed).choice(len(pts), cap, replace=False)]
         t0 = time.monotonic()
         segs = extract_segments(pts, self.p)
         self.segs = split_at_junctions(snap_corners(merge_duplicates(segs, self.p), self.p), self.p)
-        dets = find_slots(segs, self.p, ref_xy=self.robot_xy, pts=pts)
+        dets = find_slots(segs, self.p, ref_xy=self.robot_xy, pts=evidence)
         tracks = self.tracker.update(dets)
         self.det_ms = (time.monotonic() - t0) * 1000.0
         self.publish(tracks, pts, self.get_clock().now().to_msg())

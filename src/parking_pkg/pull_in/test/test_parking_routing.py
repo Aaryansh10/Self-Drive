@@ -206,6 +206,9 @@ def test_full_pull_in_flow_uses_simulator_odom_and_stops(routing):
         assert result.result().result.code==PullIn.Result.SUCCESS
         assert len(state['goals'])==1
         assert not state['moving']
-        assert 0 < state['pose'][0] < 2. and abs(state['pose'][1])<.08
+        from pull_in.pull_in_geometry import inside_distance
+        expected = inside_distance(3.3, 4., .5, .5, .48, .15, .08, .08)
+        assert state['pose'][0] == pytest.approx(expected, abs=.08)
+        assert abs(state['pose'][1]) < .08
     finally:
         timer.cancel();executor.remove_node(server);server.destroy_node()
