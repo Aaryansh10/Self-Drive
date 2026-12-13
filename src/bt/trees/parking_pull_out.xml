@@ -1,0 +1,14 @@
+<!-- Parking FUNCTION TEST FIV.2 pull-out: robot starts stopped inside the slot facing the road.
+     Same BT nodes as pull-in; only the action name differs. Put this file in the bt package's trees/ folder. -->
+<root BTCPP_format="4" main_tree_to_execute="PullOutFunction">
+  <BehaviorTree ID="PullOutFunction">
+    <Sequence>
+      <Sleep msec="5000"/>
+      <RetryUntilSuccessful num_attempts="-1">
+        <ParkingRequested/>
+      </RetryUntilSuccessful>
+      <ForceSuccess><PullIn action_name="/parking/pull_out"/></ForceSuccess>
+      <ParkingHold/>
+    </Sequence>
+  </BehaviorTree>
+</root>

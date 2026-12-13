@@ -15,5 +15,5 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    entry_points={"console_scripts": ["pull_in_server = pull_in.pull_in_server:main"]},
+    entry_points={"console_scripts": ["pull_in_server = pull_in.pull_in_server:main", "pull_out_server = pull_in.pull_out_server:main"]},
 )

@@ -26,8 +26,8 @@ from pull_in.parking_path import generate_path, pose_valid, local
 
 
 class PullInServer(Node):
-    def __init__(self):
-        super().__init__('pull_in_server')
+    def __init__(self, node_name='pull_in_server', action_name='/parking/pull_in'):
+        super().__init__(node_name)
         defaults = dict(max_width=6.5, min_confidence=0.6, slot_timeout=2.0,
                         robot_front=0.50, robot_rear=0.50, robot_half_width=0.48,
                         clearance=0.15, xy_tolerance=0.08, yaw_tolerance=0.08,
@@ -88,7 +88,7 @@ class PullInServer(Node):
         self.create_timer(0.1, lambda: self.heartbeat.publish(Bool(data=self.lease_live)),
                           callback_group=self.beat_group)
         self.nav = ActionClient(self, FollowPath, self.p('follow_action'), callback_group=self.group)
-        self.server = ActionServer(self, PullIn, '/parking/pull_in', self.execute,
+        self.server = ActionServer(self, PullIn, action_name, self.execute,
                                    goal_callback=self.accept, cancel_callback=lambda _: CancelResponse.ACCEPT,
                                    callback_group=self.group)
         self.create_timer(0.25, self.publish_ready, callback_group=self.ready_group)
