@@ -313,6 +313,9 @@ namespace intersection {
         result.debug.used_right_line = hasRight;
         result.debug.used_left_line = hasLeft;
         result.debug.lane_center_offset = lane_center;
+        // Isolated tests can preserve the lane position established at the
+        // stop instead of making a short lateral correction before turning.
+        if (!params_.align_to_detected_lane_center) lane_center = 0.0;
 
         const Vec2 dir_map{cos_yaw * dir.x - sin_yaw * dir.y, sin_yaw * dir.x + cos_yaw * dir.y};
         const double limit = std::min(params_.roi_front, grid.extentAlong({robot_pose.x, robot_pose.y}, dir_map));
@@ -372,6 +375,14 @@ namespace intersection {
         result.debug.dist_to_intersection = s_end;
         if (s_end < 0.0) 
             warn += "robot appears to be already inside the intersection; ";
+
+        // In the function-test mode the maneuver starts tangent to the robot's
+        // actual stopped heading. A fitted lane direction that points right of
+        // the vehicle must not create a rightward lead-in to a left turn.
+        if (!params_.align_to_detected_lane_center) {
+            dir = {1.0, 0.0};
+            left_norm = {0.0, 1.0};
+        }
         
         const double sigma = (turn == Turn::LEFT) ? 1.0 : -1.0;
         double Vs = 0.0, Rnat = 0.0, Rt = 0.0, T1 = 0.0, straight_end;
@@ -408,7 +419,7 @@ namespace intersection {
         const double merge = std::min(params_.merge_length, straight_end);
         
         for (double s = 0.0; s < straight_end - 1e-6; s += step) {
-            const double t = merge > 1e-6 ? s / merge : 1.0;
+            const double t = merge > 1e-6 ? std::min(1.0, s / merge) : 1.0;
             lane.push_back({s, l0 * (1.0 - smoothstep5(t))});
         }
 

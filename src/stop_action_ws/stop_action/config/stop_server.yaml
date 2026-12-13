@@ -25,7 +25,7 @@ stop_action_server:
       max_distance: 1.5
       max_speed: 2.2
 
-    profile_names: [pedestrian, stop_sign]
+    profile_names: [pedestrian, stop_sign, finish_barrel]
     profiles:
       pedestrian:
         min_distance: 1.5
@@ -36,3 +36,8 @@ stop_action_server:
         min_distance: 0.05
         max_distance: 0.3
         max_speed: 2.2
+      # Test-only terminal goal: hold zero after success until server restart.
+      finish_barrel:
+        min_distance: 0.30
+        max_distance: 0.9144
+        max_speed: 2.2352

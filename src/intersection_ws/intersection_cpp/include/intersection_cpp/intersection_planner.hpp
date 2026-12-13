@@ -26,6 +26,7 @@ namespace intersection {
 
         // Road params
         double lane_center_ratio{0.25};
+        bool align_to_detected_lane_center{true};
         double width_mismatch_tolerance{0.30}; // (|measured_width - road_width| / road_width) above which the left line is ignored
 
         // Lane line extraction params

@@ -10,6 +10,7 @@
 
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
+#include "std_msgs/msg/bool.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "stop_interfaces/action/stop.hpp"
@@ -46,8 +47,20 @@ public:
         drive_sub = create_subscription<geometry_msgs::msg::Twist>(
             get_parameter("drive_cmd_topic").as_string(), 10,
             [this](geometry_msgs::msg::Twist::ConstSharedPtr msg) {
-                if (!fault_latched && (!goal_handle || (state == State::MONITORING &&
-                    have_odom && now().seconds() - odom_received <= odom_timeout))) cmd_pub->publish(*msg);
+                if (!fault_latched && !finish_latched && (!goal_handle || (state == State::MONITORING &&
+                    have_odom && now().seconds() - odom_received <= odom_timeout))) {
+                    auto cmd = *msg;
+                    if (heading_hold_active()) cmd.angular.z = heading_command(cmd.linear.x);
+                    cmd_pub->publish(cmd);
+                }
+            });
+        intersection_path_sub = create_subscription<std_msgs::msg::Bool>(
+            "/intersection_path/ready", rclcpp::QoS(1).reliable().transient_local(),
+            [this](std_msgs::msg::Bool::ConstSharedPtr msg) {
+                // Only a readiness event received during this stop can release
+                // the hold. The bridge emits it after Nav2 accepts the path.
+                if (goal_handle && target_class == "stop_sign" && state == State::STOPPED)
+                    intersection_path_ready = msg->data;
             });
         lane_sub = create_subscription<vision_interfaces::msg::DetectionArray>(
             get_parameter("lane_detections_topic").as_string(), rclcpp::SensorDataQoS(),
@@ -97,6 +110,8 @@ private:
         declare_parameter<double>("stop_speed_threshold", 0.03);
         declare_parameter<double>("sensor_to_front_offset", 0.0);
         declare_parameter<double>("goal_timeout", 30.0);
+        declare_parameter<bool>("wait_for_intersection_path", false);
+        declare_parameter<bool>("straight_stop_approach", false);
         declare_parameter<std::vector<std::string>>("profile_names", std::vector<std::string>{});
         declare_parameter<double>("default_profile.min_distance", 0.5);
         declare_parameter<double>("default_profile.max_distance", 1.5);
@@ -114,6 +129,8 @@ private:
         v_stop = get_parameter("stop_speed_threshold").as_double();
         sensor_offset = get_parameter("sensor_to_front_offset").as_double();
         goal_timeout = get_parameter("goal_timeout").as_double();
+        wait_for_intersection_path = get_parameter("wait_for_intersection_path").as_bool();
+        straight_stop_approach = get_parameter("straight_stop_approach").as_bool();
         detection_timeout = get_parameter("detection_timeout").as_double();
         odom_timeout = get_parameter("odom_timeout").as_double();
         clear_time = get_parameter("pedestrian_clear_time").as_double();
@@ -159,17 +176,34 @@ private:
         last_y = y;
         have_odom = true;
         odom_received = now().seconds();
-        v_meas = msg->twist.twist.linear.x;
+        // Odometry producers can report planar motion on either axis. Using
+        // only X underestimates speed (and braking distance) when the reported
+        // velocity is expressed in world axes or the vehicle moves laterally.
+        v_meas = std::hypot(msg->twist.twist.linear.x, msg->twist.twist.linear.y);
         w_meas = msg->twist.twist.angular.z;
+        const auto & q = msg->pose.pose.orientation;
+        yaw_meas = std::atan2(2.0 * (q.w * q.z + q.x * q.y),
+                              1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+        if (goal_handle && straight_stop_approach && target_class == "stop_sign" && !have_approach_heading) {
+            approach_heading = yaw_meas;
+            have_approach_heading = true;
+        }
     }
 
     // ------------------------------------------------------------------ action callbacks
     rclcpp_action::GoalResponse handle_goal(const rclcpp_action::GoalUUID &, std::shared_ptr<const Stop::Goal> goal) {
+        // Repeating an immediate halt is idempotent and cannot release the
+        // terminal hold (e.g. the BT rejected an out-of-window finish result).
+        if (finish_latched && !(goal->target_class == "finish_barrel" && goal->obstacle_distance == 0.0F)) {
+            RCLCPP_WARN(get_logger(), "Function test finished: restart the stop server for another run");
+            return rclcpp_action::GoalResponse::REJECT;
+        }
         if (goal_handle) {
             RCLCPP_WARN(get_logger(), "Rejecting goal: another goal is active");
             return rclcpp_action::GoalResponse::REJECT;
         }
-        if (goal->target_class != "pedestrian" && goal->target_class != "stop_sign") {
+        if (goal->target_class != "pedestrian" && goal->target_class != "stop_sign" &&
+            goal->target_class != "finish_barrel") {
             RCLCPP_WARN(get_logger(), "Rejecting unsupported stop class: %s", goal->target_class.c_str());
             return rclcpp_action::GoalResponse::REJECT;
         }
@@ -187,9 +221,13 @@ private:
     void handle_accepted(const std::shared_ptr<GoalHandle> gh) {
         goal_handle = gh;
         const auto goal = gh->get_goal();
-        hold_time = goal->target_class == "pedestrian" ? 0.0 : 2.0;
+        hold_time = goal->target_class == "stop_sign" ? 2.0 : 0.0;
         fault_latched = false;
         target_class = goal->target_class;
+        have_approach_heading = straight_stop_approach && target_class == "stop_sign" && have_odom &&
+            now().seconds() - odom_received <= odom_timeout;
+        if (have_approach_heading) approach_heading = yaw_meas;
+        intersection_path_ready = false;
 
         const auto it = profiles.find(target_class);
         if (it != profiles.end()) {
@@ -224,11 +262,22 @@ private:
     }
 
     // ------------------------------------------------------------------ helpers
+    bool heading_hold_active() const {
+        return goal_handle && target_class == "stop_sign" && straight_stop_approach && have_approach_heading;
+    }
+
+    double heading_command(double speed) const {
+        const double error = std::remainder(approach_heading - yaw_meas, 2.0 * 3.14159265358979323846);
+        return std::clamp(error, -0.4, 0.4) * std::clamp(speed, 0.0, 1.0);
+    }
+
     void publish_cmd(double v_cmd_val) {
         geometry_msgs::msg::Twist cmd;
         cmd.linear.x = v_cmd_val;
         const double v = std::fabs(v_meas);
-        if (v > 0.1) {
+        if (heading_hold_active()) {
+            cmd.angular.z = heading_command(v_cmd_val);
+        } else if (v > 0.1) {
             cmd.angular.z = w_meas * std::min(1.0, v_cmd_val / v);
         }
         cmd_pub->publish(cmd);
@@ -265,12 +314,13 @@ private:
     // ------------------------------------------------------------------ control loop
     void control_loop() {
         if (!goal_handle) {
-            if (fault_latched) publish_cmd(0.0);
+            if (fault_latched || finish_latched) publish_cmd(0.0);
             return;
         }
         const auto now_t = this->now();
 
         if (goal_handle->is_canceling()) {
+            if (target_class == "finish_barrel") fault_latched = true;
             publish_cmd(0.0);
             finish(false, "cancelled");
             return;
@@ -338,7 +388,14 @@ private:
                 !pedestrian_present && t - clear_since >= clear_time;
             // Also protect a sign stop if a pedestrian enters during its two-second dwell.
             if (v >= v_stop) stopped_at = now_t;
-            if (v < v_stop && lane_clear && (now_t - stopped_at).seconds() >= hold_time) {
+            const bool terminal = target_class == "finish_barrel";
+            const bool path_ready = terminal || target_class != "stop_sign" ||
+                !wait_for_intersection_path || intersection_path_ready;
+            if (v < v_stop && (terminal || lane_clear) && path_ready &&
+                (now_t - stopped_at).seconds() >= hold_time) {
+                // A successful terminal stop must never resume cached navigation
+                // commands, even if the BT disconnects or is ticked again.
+                if (terminal) finish_latched = true;
                 finish(true, "stopped");
                 return;
             }
@@ -357,10 +414,12 @@ private:
     // ------------------------------------------------------------------ members
     // parameters
     std::string odom_topic, cmd_vel_topic;
-    bool have_lane{false}, pedestrian_present{true}, fault_latched{false};
+    bool have_lane{false}, pedestrian_present{true}, fault_latched{false}, finish_latched{false};
+    bool wait_for_intersection_path{false}, intersection_path_ready{false};
     double lane_received{0.0}, clear_since{0.0}, detection_timeout{1.0}, clear_time{0.5};
     rclcpp::Subscription<vision_interfaces::msg::DetectionArray>::SharedPtr lane_sub;
     rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr drive_sub;
+    rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr intersection_path_sub;
     double control_rate_hz{20.0}, a_comfort{1.0}, a_max{2.5}, t_lat{0.15};
     double target_fraction{0.5}, v_stop{0.03}, sensor_offset{0.0}, goal_timeout{30.0};
     std::unordered_map<std::string, Profile> profiles;
@@ -370,6 +429,8 @@ private:
     bool have_odom{false};
     double odom_received{0.0}, odom_timeout{1.0};
     double last_x{0.0}, last_y{0.0}, odometer{0.0}, v_meas{0.0}, w_meas{0.0};
+    double yaw_meas{0.0}, approach_heading{0.0};
+    bool straight_stop_approach{false}, have_approach_heading{false};
 
     // current goal
     std::shared_ptr<GoalHandle> goal_handle;

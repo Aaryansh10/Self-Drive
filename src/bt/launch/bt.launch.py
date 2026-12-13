@@ -14,6 +14,8 @@ def generate_launch_description():
     sim = ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
+        DeclareLaunchArgument('tree_file', default_value=os.path.join(share, 'trees', 'main.xml')),
+        DeclareLaunchArgument('params_file', default_value=os.path.join(share, 'config', 'bt.yaml')),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(
                 get_package_share_directory('stop_action'), 'launch', 'stop_server.launch.py')),
@@ -21,7 +23,7 @@ def generate_launch_description():
         Node(package='intersection_cpp', executable='intersection_server', output='screen',
              parameters=[{'use_sim_time': sim}]),
         Node(package='bt', executable='bt_executor', name='bt', output='screen',
-             parameters=[os.path.join(share, 'config', 'bt.yaml'),
-                         {'tree_file': os.path.join(share, 'trees', 'main.xml'), 'use_sim_time': sim,
+             parameters=[LaunchConfiguration('params_file'),
+                         {'tree_file': LaunchConfiguration('tree_file'), 'use_sim_time': sim,
                          'detections_topic': '/tracked_obstacles'}]),
     ])

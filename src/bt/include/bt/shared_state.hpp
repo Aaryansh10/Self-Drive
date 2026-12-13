@@ -67,6 +67,19 @@ public:
         return active_;
     }
 
+    // Isolated tests select their intersection independently of the starting
+    // barrel. Do not latch an unconfirmed or stale line.
+    Decision function_test_intersection() {
+        std::lock_guard<std::mutex> lock(m_);
+        return now() - intersection_time_ <= stale_ ? intersection_ : Decision{};
+    }
+
+    void latch_function_test_intersection(Decision decision, bool stop_required) {
+        std::lock_guard<std::mutex> lock(m_);
+        decision.needs_stop = stop_required;
+        active_ = decision;
+    }
+
     void mark_intersection_stopped() {
         std::lock_guard<std::mutex> lock(m_);
         active_.needs_stop = false;

@@ -11,6 +11,7 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
 find_package(stop_interfaces REQUIRED)
 find_package(vision_interfaces REQUIRED)
 find_package(fusion_interfaces REQUIRED)
@@ -30,6 +31,7 @@ ament_target_dependencies(stop_action
   rclcpp_action
   geometry_msgs
   nav_msgs
+  std_msgs
   stop_interfaces
   vision_interfaces
   fusion_interfaces

@@ -22,12 +22,16 @@ public:
         const auto enable_topic = declare_parameter<std::string>("lane_follow_enable_topic", "/lane_follow/enable");
         lane_max_age_ = declare_parameter<double>("lane_path_max_age", 1.0);
         update_period_ = declare_parameter<double>("lane_update_period", 1.0);
+        intersection_ready_pub_ = create_publisher<std_msgs::msg::Bool>(
+            "/intersection_path/ready", rclcpp::QoS(1).reliable().transient_local());
+        publish_intersection_ready(false);
         lane_sub_ = create_subscription<Path>(lane_topic, 10, [this](Path::ConstSharedPtr msg) {
             lane_path_ = msg;
             lane_received_ = now().seconds();
         });
         intersection_sub_ = create_subscription<Path>(intersection_topic,
             rclcpp::QoS(1).reliable().transient_local(), [this](Path::ConstSharedPtr msg) {
+                publish_intersection_ready(false);
                 if (msg->poses.empty()) {
                     if (intersection_path_) cancel_current();
                     intersection_path_.reset();
@@ -49,6 +53,12 @@ public:
     }
 
 private:
+    void publish_intersection_ready(bool ready) {
+        std_msgs::msg::Bool msg;
+        msg.data = ready;
+        intersection_ready_pub_->publish(msg);
+    }
+
     void cancel_current() {
         ++generation_; // Invalidate pending acceptance/result callbacks as well.
         if (active_goal_) action_client_->async_cancel_goal(active_goal_);
@@ -69,22 +79,25 @@ private:
         goal.path = *desired;
         goal.controller_id = "FollowPath";
         const auto generation = ++generation_;
+        const bool intersection_goal = static_cast<bool>(intersection_path_) && desired == intersection_path_;
         sent_path_ = desired;
         last_send_ = t;
         rclcpp_action::Client<FollowPath>::SendGoalOptions options;
-        options.goal_response_callback = [this, generation](GoalHandle::SharedPtr handle) {
+        options.goal_response_callback = [this, generation, intersection_goal](GoalHandle::SharedPtr handle) {
             if (generation != generation_) {
                 if (handle) action_client_->async_cancel_goal(handle);
                 return;
             }
             active_goal_ = handle;
+            if (intersection_goal) publish_intersection_ready(static_cast<bool>(handle));
             if (!handle) {
                 sent_path_.reset();
                 RCLCPP_WARN(get_logger(), "FollowPath goal rejected; will retry");
             }
         };
-        options.result_callback = [this, generation](const GoalHandle::WrappedResult& result) {
+        options.result_callback = [this, generation, intersection_goal](const GoalHandle::WrappedResult& result) {
             if (generation != generation_) return;
+            if (intersection_goal) publish_intersection_ready(false);
             active_goal_.reset();
             if (result.code == rclcpp_action::ResultCode::ABORTED) {
                 RCLCPP_WARN(get_logger(), "FollowPath aborted");
@@ -97,6 +110,7 @@ private:
     rclcpp_action::Client<FollowPath>::SharedPtr action_client_;
     rclcpp::Subscription<Path>::SharedPtr lane_sub_, intersection_sub_;
     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr enable_sub_;
+    rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr intersection_ready_pub_;
     rclcpp::TimerBase::SharedPtr timer_;
     Path::ConstSharedPtr lane_path_, intersection_path_, sent_path_;
     GoalHandle::SharedPtr active_goal_;

@@ -10,6 +10,7 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED) # Assuming use of actions based on the workspace
 find_package(intersection_interfaces_cpp REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(nav_msgs REQUIRED)
 
 add_executable(intersection_server 
   src/IntersectionServer.cpp
@@ -28,6 +29,7 @@ ament_target_dependencies(intersection_server
   rclcpp_action
   intersection_interfaces_cpp
   tf2_ros
+  nav_msgs
 )
 
 # 4. Install the executable and include directory so ROS 2 can find them
@@ -38,5 +40,13 @@ install(TARGETS intersection_server
 install(DIRECTORY include/
   DESTINATION include
 )
+
+if(BUILD_TESTING)
+  enable_testing()
+  add_executable(test_intersection_planner test/test_intersection_planner.cpp src/intersection_planner.cpp)
+  target_include_directories(test_intersection_planner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_target_dependencies(test_intersection_planner rclcpp nav_msgs)
+  add_test(NAME test_intersection_planner COMMAND test_intersection_planner)
+endif()
 
 ament_package()

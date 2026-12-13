@@ -3,6 +3,7 @@
 Starts its own stop server; no simulator or moving robot is needed.
 """
 import os
+import math
 os.environ['ROS_DOMAIN_ID'] = '87'
 from pathlib import Path
 import subprocess
@@ -24,19 +25,28 @@ def main():
     drive = node.create_publisher(Twist, '/cmd_vel_drive', 10)
     commands = []
     subscription = node.create_subscription(Twist, '/cmd_vel', lambda m: commands.append(m.linear.x), 10)
+    steering = []
+    steering_sub = node.create_subscription(Twist, '/cmd_vel', lambda m: steering.append(m.angular.z), 10)
     client = ActionClient(node, Stop, 'stop')
     executable = Path(get_package_prefix('stop_action')) / 'lib/stop_action/stop_action'
     process = subprocess.Popen([str(executable), '--ros-args',
                                 '--params-file', str(Path(__file__).resolve().parents[1] / 'config/stop_server.yaml'),
                                 '-p', 'use_sim_time:=false', '-p', 'goal_timeout:=0.8', '-p', 'pedestrian_clear_time:=0.2',
-                                '-p', 'detection_timeout:=0.3'])
+                                '-p', 'detection_timeout:=0.3', '-p', 'straight_stop_approach:=true'])
     occupied = True
     send_lane = True
+    lateral_speed = 0.0
+    heading = 0.0
+    feedback = []
 
     def pump(duration):
         end = time.monotonic() + duration
         while time.monotonic() < end:
-            odom.publish(Odometry())
+            odometry = Odometry()
+            odometry.pose.pose.orientation.z = math.sin(heading / 2)
+            odometry.pose.pose.orientation.w = math.cos(heading / 2)
+            odometry.twist.twist.linear.y = lateral_speed
+            odom.publish(odometry)
             msg = DetectionArray()
             if occupied:
                 d = Detection2D()
@@ -48,16 +58,17 @@ def main():
                 lane.publish(msg)
             cmd = Twist()
             cmd.linear.x = 0.5
+            cmd.angular.z = -0.5
             drive.publish(cmd)
             rclpy.spin_once(node, timeout_sec=0.02)
             time.sleep(0.01)
 
-    def goal(cls):
+    def goal(cls, distance=0.01):
         g = Stop.Goal()
         g.target_class = cls
-        g.obstacle_distance = 0.01
+        g.obstacle_distance = distance
         g.hold_time = 9.0  # must not control pedestrian release or sign dwell
-        future = client.send_goal_async(g)
+        future = client.send_goal_async(g, feedback_callback=lambda msg: feedback.append(msg.feedback))
         deadline = time.monotonic() + 3
         while not future.done() and time.monotonic() < deadline:
             pump(0.05)
@@ -68,6 +79,22 @@ def main():
         assert client.wait_for_server(timeout_sec=10), 'server unavailable'
         pump(0.4)
         assert 0.5 in commands, 'navigation passthrough missing'
+        assert any(v < -0.4 for v in steering), 'ordinary steering passthrough missing'
+        gh = goal('stop_sign', 5.0)
+        assert gh.accepted
+        pump(0.2)  # drain commands published before the goal was accepted
+        steering.clear()
+        pump(0.15)
+        assert steering and all(abs(v) < 0.01 for v in steering), 'straight approach allowed a right turn'
+        heading = -0.2
+        steering.clear()
+        pump(0.15)
+        assert any(v > 0.05 for v in steering), 'heading hold did not correct rightward drift'
+        canceled = gh.cancel_goal_async()
+        pump(0.2)
+        assert canceled.done() and canceled.result().goals_canceling
+        heading = 0.0
+        pump(0.1)
         assert not goal('barrel').accepted
         assert not goal('pothole').accepted
         assert not goal('stop_line').accepted  # line geometry is part of a stop_sign goal
@@ -93,13 +120,47 @@ def main():
         assert not result.done(), 'timed stop ended before two seconds'
         pump(0.7)
         assert result.done() and result.result().result.success, 'timed stop did not finish'
+        # Braking must account for speed on either planar axis. At 1 m/s and
+        # 0.7 m remaining, the stop-sign braking trigger has already been reached.
+        lateral_speed = 1.0
+        pump(0.2)
+        feedback.clear()
+        gh = goal('stop_sign', 0.7)
+        assert gh.accepted
+        pump(0.3)
+        assert any(f.state == 'BRAKING' and f.speed > 0.9 for f in feedback), \
+            'planar odometry speed did not trigger braking'
+        canceled = gh.cancel_goal_async()
+        pump(0.3)
+        assert canceled.done() and canceled.result().goals_canceling
+        lateral_speed = 0.0
+        pump(0.2)
         occupied = True
         gh = goal('pedestrian')
         pump(0.3)
         canceled = gh.cancel_goal_async()
         pump(0.3)
         assert canceled.done() and canceled.result().goals_canceling
-        print('PASS: passthrough, override, class rejection, pedestrian occupancy/staleness, two-second dwell, cancellation')
+        # The test-only terminal class stops without pedestrian clearance and
+        # holds zero after returning SUCCESS, even with continuing drive input.
+        send_lane = False
+        gh = goal('finish_barrel', 0.6)
+        assert gh.accepted
+        result = gh.get_result_async()
+        pump(0.4)
+        assert result.done() and result.result().result.success
+        commands.clear()
+        pump(0.4)
+        assert commands and all(v == 0 for v in commands), 'finish stop released navigation'
+        assert not goal('pedestrian').accepted, 'terminal hold released by a new goal'
+        gh = goal('finish_barrel', 0.0)
+        assert gh.accepted, 'repeated immediate halt should be idempotent'
+        result = gh.get_result_async()
+        commands.clear()
+        pump(0.3)
+        assert result.done() and result.result().result.success
+        assert commands and all(v == 0 for v in commands)
+        print('PASS: passthrough, override, class rejection, occupancy/staleness, dwell, cancellation, terminal hold')
     finally:
         process.terminate()
         process.wait(timeout=5)
