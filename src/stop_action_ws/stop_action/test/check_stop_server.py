@@ -13,6 +13,7 @@ from ament_index_python.packages import get_package_prefix
 from rclpy.action import ActionClient
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+from std_msgs.msg import Float32
 from vision_interfaces.msg import DetectionArray, Detection2D
 from stop_interfaces.action import Stop
 
@@ -27,12 +28,16 @@ def main():
     subscription = node.create_subscription(Twist, '/cmd_vel', lambda m: commands.append(m.linear.x), 10)
     steering = []
     steering_sub = node.create_subscription(Twist, '/cmd_vel', lambda m: steering.append(m.angular.z), 10)
+    approach_distances = []
+    approach_sub = node.create_subscription(Float32, '/function_test/stop_approach_distance',
+                                            lambda m: approach_distances.append(m.data), 10)
     client = ActionClient(node, Stop, 'stop')
     executable = Path(get_package_prefix('stop_action')) / 'lib/stop_action/stop_action'
     process = subprocess.Popen([str(executable), '--ros-args',
                                 '--params-file', str(Path(__file__).resolve().parents[1] / 'config/stop_server.yaml'),
                                 '-p', 'use_sim_time:=false', '-p', 'goal_timeout:=0.8', '-p', 'pedestrian_clear_time:=0.2',
-                                '-p', 'detection_timeout:=0.3', '-p', 'straight_stop_approach:=true'])
+                                '-p', 'detection_timeout:=0.3', '-p', 'straight_stop_approach:=true',
+                                '-p', 'stop_sign_hold_time:=1.5'])
     occupied = True
     send_lane = True
     lateral_speed = 0.0
@@ -83,6 +88,7 @@ def main():
         gh = goal('stop_sign', 5.0)
         assert gh.accepted
         pump(0.2)  # drain commands published before the goal was accepted
+        assert any(d > 4.0 for d in approach_distances), 'approach distance was not published'
         steering.clear()
         pump(0.15)
         assert steering and all(abs(v) < 0.01 for v in steering), 'straight approach allowed a right turn'
@@ -93,6 +99,7 @@ def main():
         canceled = gh.cancel_goal_async()
         pump(0.2)
         assert canceled.done() and canceled.result().goals_canceling
+        assert approach_distances[-1] < 0.0, 'approach path extension was not cleared'
         heading = 0.0
         pump(0.1)
         assert not goal('barrel').accepted
@@ -116,10 +123,14 @@ def main():
         gh = goal('stop_sign')
         assert gh.accepted
         result = gh.get_result_async()
-        pump(1.6)
-        assert not result.done(), 'timed stop ended before two seconds'
+        pump(1.1)
+        assert not result.done(), 'timed stop ended before 1.5 seconds'
+        commands.clear()
         pump(0.7)
         assert result.done() and result.result().result.success, 'timed stop did not finish'
+        released = [v for v in commands if v > 0.001]
+        assert released and released[0] < 0.06 and max(released) < 0.3, \
+            'navigation resumed without a gradual acceleration ramp'
         # Braking must account for speed on either planar axis. At 1 m/s and
         # 0.7 m remaining, the stop-sign braking trigger has already been reached.
         lateral_speed = 1.0

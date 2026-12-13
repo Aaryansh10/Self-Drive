@@ -72,7 +72,14 @@ does not populate the authenticity fields needed for general sign handling.
 These isolated trees do not add pedestrian preemption during the maneuver.
 For the straight FIII approach, the stop server holds the heading measured when
 the stop-line goal is accepted through braking; it does not follow a curved
-approach during that interval. The stop server holds the vehicle during intersection planning; it releases
+approach during that interval. Its configured stop-sign dwell is 1.5 seconds.
+The stop-line profile targets a 0.40 m estimated bumper gap to compensate for
+observed braking lag; the reported final gap must still be at most 0.30 m.
+Navigation commands ramp up after the dwell to reduce the departure jerk.
+During the stop-line approach, the path bridge extends the end of a valid lane
+path by up to 1 m along its observed tangent to avoid stopping at a short path
+endpoint. Nav2 continues collision checking; this assumes a straight approach.
+The stop server holds the vehicle during intersection planning; it releases
 only after Nav2 accepts the maneuver path and its dwell and clearance conditions
 are satisfied. The test profile starts the path from the robot's stopped pose
 and heading instead of first steering toward an inferred lane center. The maneuver

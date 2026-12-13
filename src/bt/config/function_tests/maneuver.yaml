@@ -15,14 +15,18 @@ stop_action_server:
     wait_for_intersection_path: true
     # FIII fixtures have a straight approach; hold its heading through braking.
     straight_stop_approach: true
+    stop_sign_hold_time: 1.5
     profiles:
       finish_barrel:
         min_distance: 0.75
         max_distance: 0.90    # below 3 ft, measured from the front bumper
         max_speed: 2.2352    # 5 mph
       stop_sign:
-        min_distance: 0.05
-        max_distance: 0.30
+        # The previous 0.27 m target produced a 0.15 m reported gap.
+        # Aim earlier to compensate for observed braking lag; the BT still
+        # checks the actual reported stop gap against the 0.30 m limit.
+        min_distance: 0.40
+        max_distance: 0.40
         max_speed: 2.2352
     # Set sensor_to_front_offset for the actual distance reference/bumper.
 

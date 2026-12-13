@@ -215,7 +215,7 @@ public:
             !std::isfinite(distance_) || distance_ < 0.0 ||
             !std::isfinite(max_gap) || max_gap <= 0.0) return false;
         goal.obstacle_distance = static_cast<float>(distance_);
-        goal.hold_time = goal.target_class == "stop_sign" ? 2.0F : 0.0F;
+        goal.hold_time = goal.target_class == "stop_sign" ? 1.5F : 0.0F;
         setOutput("stopped", false);
         RCLCPP_INFO(logger(), "Function-test stop requested: %s at %.2f m",
                     goal.target_class.c_str(), distance_);

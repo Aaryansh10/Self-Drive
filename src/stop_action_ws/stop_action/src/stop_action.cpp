@@ -11,6 +11,7 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "std_msgs/msg/bool.hpp"
+#include "std_msgs/msg/float32.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "stop_interfaces/action/stop.hpp"
@@ -43,6 +44,7 @@ public:
             odom_topic, rclcpp::SensorDataQoS(),
             std::bind(&StopActionServer::odom_callback, this, std::placeholders::_1));
         cmd_pub = create_publisher<geometry_msgs::msg::Twist>(cmd_vel_topic, 10);
+        approach_distance_pub = create_publisher<std_msgs::msg::Float32>("/function_test/stop_approach_distance", 10);
         // Single owner of the actuator topic: navigation passes through only before braking.
         drive_sub = create_subscription<geometry_msgs::msg::Twist>(
             get_parameter("drive_cmd_topic").as_string(), 10,
@@ -51,6 +53,27 @@ public:
                     have_odom && now().seconds() - odom_received <= odom_timeout))) {
                     auto cmd = *msg;
                     if (heading_hold_active()) cmd.angular.z = heading_command(cmd.linear.x);
+                    if (!goal_handle && release_ramp_active) {
+                        const double t = now().seconds();
+                        const double dt = std::clamp(t - release_ramp_time, 0.0, 0.1);
+                        release_ramp_time = t;
+                        const double requested = std::max(0.0, cmd.linear.x);
+                        const double limited = std::min(requested, release_ramp_speed + 0.5 * dt);
+                        cmd.angular.z = requested > 1e-6 ? cmd.angular.z * limited / requested : 0.0;
+                        cmd.linear.x = limited;
+                        release_ramp_speed = limited;
+                        if (requested > 0.05 && limited >= requested - 1e-6) release_ramp_active = false;
+                    }
+                    if (goal_handle && state == State::MONITORING && target_class == "stop_sign") {
+                        const bool moving_command = std::abs(cmd.linear.x) > 0.05;
+                        if (have_approach_command && moving_command != approach_command_moving) {
+                            RCLCPP_INFO(get_logger(), "Stop approach navigation command %s (speed=%.2f m/s, remaining=%.2f m)",
+                                moving_command ? "resumed" : "paused", v_meas,
+                                have_distance ? obstacle_s - odometer : -1.0);
+                        }
+                        approach_command_moving = moving_command;
+                        have_approach_command = true;
+                    }
                     cmd_pub->publish(cmd);
                 }
             });
@@ -112,6 +135,7 @@ private:
         declare_parameter<double>("goal_timeout", 30.0);
         declare_parameter<bool>("wait_for_intersection_path", false);
         declare_parameter<bool>("straight_stop_approach", false);
+        declare_parameter<double>("stop_sign_hold_time", 2.0);
         declare_parameter<std::vector<std::string>>("profile_names", std::vector<std::string>{});
         declare_parameter<double>("default_profile.min_distance", 0.5);
         declare_parameter<double>("default_profile.max_distance", 1.5);
@@ -131,10 +155,12 @@ private:
         goal_timeout = get_parameter("goal_timeout").as_double();
         wait_for_intersection_path = get_parameter("wait_for_intersection_path").as_bool();
         straight_stop_approach = get_parameter("straight_stop_approach").as_bool();
+        stop_sign_hold_time = get_parameter("stop_sign_hold_time").as_double();
         detection_timeout = get_parameter("detection_timeout").as_double();
         odom_timeout = get_parameter("odom_timeout").as_double();
         clear_time = get_parameter("pedestrian_clear_time").as_double();
-        if (odom_timeout <= 0.0 || detection_timeout <= 0.0 || clear_time < 0.0 || v_stop <= 0.0) {
+        if (odom_timeout <= 0.0 || detection_timeout <= 0.0 || clear_time < 0.0 || v_stop <= 0.0 ||
+            !std::isfinite(stop_sign_hold_time) || stop_sign_hold_time < 0.0) {
             throw std::runtime_error("Invalid detection timeout, clear time, or stop threshold");
         }
 
@@ -221,9 +247,12 @@ private:
     void handle_accepted(const std::shared_ptr<GoalHandle> gh) {
         goal_handle = gh;
         const auto goal = gh->get_goal();
-        hold_time = goal->target_class == "stop_sign" ? 2.0 : 0.0;
+        hold_time = goal->target_class == "stop_sign" ? stop_sign_hold_time : 0.0;
         fault_latched = false;
         target_class = goal->target_class;
+        release_ramp_active = false;
+        have_approach_command = false;
+        stopped_motion_reported = false;
         have_approach_heading = straight_stop_approach && target_class == "stop_sign" && have_odom &&
             now().seconds() - odom_received <= odom_timeout;
         if (have_approach_heading) approach_heading = yaw_meas;
@@ -284,6 +313,12 @@ private:
     }
 
     void finish(bool success, const std::string & message) {
+        publish_approach_distance(-1.0);
+        if (success && target_class == "stop_sign" && straight_stop_approach) {
+            release_ramp_active = true;
+            release_ramp_speed = 0.0;
+            release_ramp_time = now().seconds();
+        }
         auto result = std::make_shared<Stop::Result>();
         result->success = success;
         result->message = message;
@@ -303,6 +338,7 @@ private:
     }
 
     void begin_braking(double v, double trig) {
+        publish_approach_distance(-1.0);
         state = State::BRAKING;
         v_cmd = v;
         trigger_speed = v;
@@ -332,6 +368,7 @@ private:
             return;
         }
         if (!have_odom || now_t.seconds() - odom_received > odom_timeout) {
+            publish_approach_distance(-1.0);
             publish_cmd(0.0);
             if (state == State::STOPPED) stopped_at = now_t;
             return;
@@ -344,6 +381,8 @@ private:
         if (have_distance) {
             last_distance = obstacle_s - odometer;
         }
+        if (straight_stop_approach && target_class == "stop_sign" && state == State::MONITORING && have_distance)
+            publish_approach_distance(last_distance);
 
         Stop::Feedback fb;
         fb.class_name = target_class;
@@ -387,7 +426,15 @@ private:
             const bool lane_clear = have_lane && t - lane_received <= detection_timeout &&
                 !pedestrian_present && t - clear_since >= clear_time;
             // Also protect a sign stop if a pedestrian enters during its two-second dwell.
-            if (v >= v_stop) stopped_at = now_t;
+            if (v >= v_stop) {
+                stopped_at = now_t;
+                if (!stopped_motion_reported) {
+                    RCLCPP_WARN(get_logger(), "Motion detected during zero-command stop hold: %.2f m/s; dwell restarted", v);
+                    stopped_motion_reported = true;
+                }
+            } else {
+                stopped_motion_reported = false;
+            }
             const bool terminal = target_class == "finish_barrel";
             const bool path_ready = terminal || target_class != "stop_sign" ||
                 !wait_for_intersection_path || intersection_path_ready;
@@ -412,6 +459,12 @@ private:
     }
 
     // ------------------------------------------------------------------ members
+    void publish_approach_distance(double distance) {
+        if (!straight_stop_approach) return;
+        std_msgs::msg::Float32 msg;
+        msg.data = static_cast<float>(distance);
+        approach_distance_pub->publish(msg);
+    }
     // parameters
     std::string odom_topic, cmd_vel_topic;
     bool have_lane{false}, pedestrian_present{true}, fault_latched{false}, finish_latched{false};
@@ -431,6 +484,11 @@ private:
     double last_x{0.0}, last_y{0.0}, odometer{0.0}, v_meas{0.0}, w_meas{0.0};
     double yaw_meas{0.0}, approach_heading{0.0};
     bool straight_stop_approach{false}, have_approach_heading{false};
+    bool have_approach_command{false}, approach_command_moving{false};
+    bool stopped_motion_reported{false};
+    double stop_sign_hold_time{2.0};
+    bool release_ramp_active{false};
+    double release_ramp_speed{0.0}, release_ramp_time{0.0};
 
     // current goal
     std::shared_ptr<GoalHandle> goal_handle;
@@ -446,6 +504,7 @@ private:
     // ROS handles
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub;
     rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub;
+    rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr approach_distance_pub;
     rclcpp_action::Server<Stop>::SharedPtr action_server;
     rclcpp::TimerBase::SharedPtr timer;
 };
