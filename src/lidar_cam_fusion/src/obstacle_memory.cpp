@@ -114,7 +114,7 @@ class ObstacleMemory : public rclcpp::Node {
         return true;
       }
       catch(const tf2::TransformException & e) {
-        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000, "Lookup transform failed");
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 2000, "Lookup transform %s <- %s failed: %s", target_frame.c_str(), source_frame.c_str(), e.what());
         return false;
       }
     }
@@ -152,10 +152,22 @@ class ObstacleMemory : public rclcpp::Node {
       const double age = now().seconds() - stamp;
       // Fusion supplies the line position for sign candidates. Unknown/fake signs
       // must never seed a track that can absorb a later verified STOP observation.
-      if (sign_candidate && (!detection.is_stop_sign ||
-          !std::isfinite(detection.sign_real_prob) || detection.sign_real_prob < sign_real_threshold ||
-          detection.sign_real_prob > 1.0F || !detection.is_in_lane ||
-          age < -0.05 || age > stop_line_max_age)) continue;
+      if (sign_candidate) {
+        const char *reason = nullptr;
+        if (!detection.is_stop_sign || !std::isfinite(detection.sign_real_prob) ||
+            detection.sign_real_prob < sign_real_threshold || detection.sign_real_prob > 1.0F)
+          reason = "OCR not verified";
+        else if (!detection.is_in_lane) reason = "stop line not in robot lane";
+        else if (age < -0.05 || age > stop_line_max_age) reason = "observation timestamp outside freshness window";
+        else if (!detection.depth_valid) reason = "no valid stop-line depth";
+        if (reason) {
+          RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+              "STOP track rejected: %s (class=%s verified=%d probability=%.2f in_lane=%d depth=%d age=%.3f limit=%.3f)",
+              reason, detection.class_name.c_str(), detection.is_stop_sign, detection.sign_real_prob,
+              detection.is_in_lane, detection.depth_valid, age, stop_line_max_age);
+          continue;
+        }
+      }
       if(!detection.depth_valid) { 
         any_invalid = true;
         continue;

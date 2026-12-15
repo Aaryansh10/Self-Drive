@@ -106,3 +106,28 @@ For standard 3D obstacles (cars, pedestrians, cones, etc.), the node fuses the 3
 
 # `obstacle_memory.cpp`
 
+
+## Stop-line lane association
+
+`in_lane_filter` also subscribes to `pc_stopline`. For sign candidates it checks
+cloud support against the robot's fitted lane boundaries instead of classifying
+one arbitrary percentile point from fusion. At least `stop_line_min_points` (5)
+points spanning `stop_line_min_span` (0.6 m) must lie in the lane, within
+`stop_line_max_age` (0.5 s) of the detection. Missing lane geometry is not treated
+as confirmation for a stop line, even when `in_lane_unknown` is enabled.
+
+The lane-filtered detection carries the in-lane line's forward depth and a
+median lateral anchor in the detection frame. `obstacle_memory` tracks this as
+`stop_sign`. Its throttled `STOP track rejected` logs identify OCR, lane, depth,
+and timestamp rejection; TF failures include frame names and the actual error.
+
+Run the real fusion/lane-filter/tracker and stop-server regression with the built
+workspace sourced (no simulator required):
+
+```bash
+ROS_DOMAIN_ID=91 python3 src/lidar_cam_fusion/test/check_stop_line_pipeline.py
+```
+
+This covers a line crossing the robot's lane whose nearest percentile point is
+in the adjacent lane, reordered cloud points, unverified signs, adjacent-lane
+lines, and acceptance of the resulting stop-sign goal by the stop server.

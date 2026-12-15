@@ -41,6 +41,8 @@ ament_target_dependencies(fusion_node
 
 add_executable(in_lane_filter src/in_lane_filter.cpp)
 ament_target_dependencies(in_lane_filter
+  sensor_msgs
+  tf2_sensor_msgs
   rclcpp
   tf2
   tf2_ros

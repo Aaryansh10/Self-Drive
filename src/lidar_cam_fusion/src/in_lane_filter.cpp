@@ -325,6 +325,9 @@ int main(int argc, char **argv)
 #include <Eigen/Dense>
 #include "rclcpp/rclcpp.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
+#include "sensor_msgs/msg/point_cloud2.hpp"
+#include "sensor_msgs/point_cloud2_iterator.hpp"
+#include "tf2_sensor_msgs/tf2_sensor_msgs.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "geometry_msgs/msg/point_stamped.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
@@ -366,6 +369,13 @@ class InLaneFilter : public rclcpp::Node {
         max_slope = declare_parameter<double>("max_slope", 0.6);
         track_tol = declare_parameter<double>("track_tol", 0.3);
         require_bracket = declare_parameter<bool>("require_bracket", true);
+        stop_line_max_age = declare_parameter<double>("stop_line_max_age", 0.5);
+        stop_line_min_points = declare_parameter<int>("stop_line_min_points", 5);
+        stop_line_min_span = declare_parameter<double>("stop_line_min_span", 0.6);
+        const auto stop_line_topic = declare_parameter<std::string>("stop_line_topic", "pc_stopline");
+        stop_line_sub = create_subscription<sensor_msgs::msg::PointCloud2>(
+            stop_line_topic, rclcpp::SensorDataQoS(),
+            [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr cloud) { stop_line_cloud = cloud; });
         // debug
         debug = declare_parameter<bool>("debug", true);
         debug_period = declare_parameter<double>("debug_period", 0.5);
@@ -424,6 +434,10 @@ class InLaneFilter : public rclcpp::Node {
     int min_bin_points;
     bool in_lane_unknown, require_bracket;
     LaneMap white, yellow;
+    sensor_msgs::msg::PointCloud2::ConstSharedPtr stop_line_cloud;
+    rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr stop_line_sub;
+    double stop_line_max_age, stop_line_min_span;
+    int stop_line_min_points;
 
     bool debug = true, debug_bins = true;
     double debug_period = 0.5;
@@ -734,6 +748,55 @@ class InLaneFilter : public rclcpp::Node {
             return Lane::OUT;
     }
 
+    // A stop line is extended geometry. A single percentile cloud point can be
+    // in the adjacent lane even when the same line crosses our own lane.
+    bool line_in_lane(const std_msgs::msg::Header &header, bool white_fresh,
+                      bool yellow_fresh, geometry_msgs::msg::Point &position, unsigned &count) {
+        if (!stop_line_cloud || (!white_fresh && !yellow_fresh) ||
+            std::abs((rclcpp::Time(header.stamp) - rclcpp::Time(stop_line_cloud->header.stamp)).seconds()) > stop_line_max_age)
+            return false;
+        try {
+            geometry_msgs::msg::TransformStamped to_ground, to_source;
+            if (!lookup(ground_frame, stop_line_cloud->header.frame_id, stop_line_cloud->header.stamp, to_ground) ||
+                !lookup(header.frame_id, ground_frame, header.stamp, to_source)) return false;
+            sensor_msgs::msg::PointCloud2 cloud;
+            tf2::doTransform(*stop_line_cloud, cloud, to_ground);
+            if (cloud.data.empty()) return false;
+            std::vector<geometry_msgs::msg::Point> points;
+            sensor_msgs::PointCloud2ConstIterator<float> x(cloud, "x"), y(cloud, "y"), z(cloud, "z");
+            for (; x != x.end(); ++x, ++y, ++z) {
+                if (!std::isfinite(*x) || !std::isfinite(*y) || !std::isfinite(*z) || *x <= 0.1F) continue;
+                double yw = 0.0, yy = 0.0;
+                const bool hw = white_fresh && eval(white.curve, *x, yw);
+                const bool hy = yellow_fresh && eval(yellow.curve, *x, yy);
+                if (check(*y, hw, yw, hy, yy) != Lane::IN) continue;
+                geometry_msgs::msg::Point point;
+                point.x = *x; point.y = *y; point.z = *z;
+                points.push_back(point);
+            }
+            if (points.size() < static_cast<size_t>(std::max(2, stop_line_min_points))) return false;
+            std::sort(points.begin(), points.end(), [](const auto &a, const auto &b) { return a.x < b.x; });
+            const double distance = points[points.size() / 10].x;
+            // Keep support at this line's depth; do not combine separate lines.
+            points.erase(std::remove_if(points.begin(), points.end(), [distance](const auto &p) {
+                return std::abs(p.x - distance) > 0.15;
+            }), points.end());
+            if (points.size() < static_cast<size_t>(std::max(2, stop_line_min_points))) return false;
+            std::sort(points.begin(), points.end(), [](const auto &a, const auto &b) { return a.y < b.y; });
+            if (points.back().y - points.front().y < stop_line_min_span) return false;
+            geometry_msgs::msg::PointStamped anchor, source;
+            anchor.point = points[points.size() / 2];
+            anchor.point.x = distance;
+            tf2::doTransform(anchor, source, to_source);
+            position = source.point;
+            count = static_cast<unsigned>(points.size());
+            return true;
+        } catch (const std::exception &e) {
+            RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "Stop-line lane check failed: %s", e.what());
+            return false;
+        }
+    }
+
     // Publishes RViz MarkerArray for curves and detection bounding objects
     void publish_debug_markers(bool white_fresh, bool yellow_fresh, const std::vector<std::pair<geometry_msgs::msg::PointStamped, Lane>> &evaluated_detections) {
         visualization_msgs::msg::MarkerArray msg_array;
@@ -834,11 +897,33 @@ class InLaneFilter : public rclcpp::Node {
 
         std::vector<std::pair<geometry_msgs::msg::PointStamped, Lane>> evaluated_detections;
 
+        geometry_msgs::msg::Point line_position;
+        unsigned line_points = 0;
+        const bool has_sign = std::any_of(output.detections.begin(), output.detections.end(), [](const auto &d) {
+            return d.is_stop_sign || d.class_name == "stop_sign" || d.class_name == "sign" || d.class_name == "unknown";
+        });
+        const bool own_line = has_sign && line_in_lane(msg->header, white_fresh, yellow_fresh, line_position, line_points);
         size_t n_in = 0, n_out = 0, n_unknown = 0, n_invalid = 0, n_notf = 0;
         size_t idx = 0;
         for (auto &item : output.detections) {
             const size_t i = idx++;
             const bool was_in_lane = item.is_in_lane;
+            if (item.is_stop_sign || item.class_name == "stop_sign" || item.class_name == "sign" || item.class_name == "unknown") {
+                item.is_in_lane = own_line;
+                if (own_line) {
+                    item.position = line_position;
+                    item.distance = static_cast<float>(line_position.x);
+                    item.n_pts = line_points;
+                    item.depth_valid = std::isfinite(item.distance) && item.distance > 0.0F;
+                    item.is_in_lane = item.depth_valid;
+                }
+                if (item.is_stop_sign && !item.is_in_lane) {
+                    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+                        "STOP rejected by lane filter: no fresh stop-line support in robot lane (white=%d yellow=%d cloud=%d)",
+                        white_fresh, yellow_fresh, static_cast<bool>(stop_line_cloud));
+                }
+                continue;
+            }
             if(item.depth_valid == false) {
                 item.is_in_lane = false;
                 n_invalid++;
