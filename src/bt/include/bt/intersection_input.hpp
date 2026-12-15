@@ -27,7 +27,6 @@ public:
         tf_tolerance_ = node->declare_parameter<double>("intersection_tf_tolerance", 0.1);
         sign_ttl_ = node->get_parameter("stop_sign_ttl").as_double();
         min_score_ = node->get_parameter("min_score").as_double();
-        real_threshold_ = node->declare_parameter<double>("sign_real_threshold", 0.5);
         min_points_ = node->declare_parameter<int>("stop_line_min_points", 10);
         half_width_ = node->declare_parameter<double>("stop_line_half_width", 1.2);
         min_span_ = node->declare_parameter<double>("stop_line_min_span", 0.6);
@@ -104,15 +103,21 @@ private:
         const vision_interfaces::msg::Detection2D* nearest = nullptr;
         bool saw_sign = false;
         for (const auto& d : msg.detections) {
-            // is_stop_sign may be false for a fake/unknown sign. Its sign class
-            // still identifies a detection whose distance was supplied by fusion.
+            // Sign candidates carry line depth; only the classified STOP label
+            // can request a stop. Legacy OCR fields are not another classifier.
             if (d.class_name != sign_class_ && d.class_name != "stop_sign" &&
-                d.class_name != "unknown" && !d.is_stop_sign) continue;
+                d.class_name != "Stop_Sign" && d.class_name != "unknown" && d.class_name != "Unknown") continue;
             if (!std::isfinite(d.score) || d.score < min_score_) continue;
             saw_sign = true;
             if (!d.depth_valid || !std::isfinite(d.distance) || d.distance < 0.0 ||
                 d.n_pts < static_cast<unsigned>(std::max(1, min_points_))) continue;
-            if (!nearest || d.distance < nearest->distance) nearest = &d;
+            const bool classified_stop = (d.class_name == "stop_sign" || d.class_name == "Stop_Sign") && d.is_in_lane;
+            const bool nearest_stop = nearest &&
+                (nearest->class_name == "stop_sign" || nearest->class_name == "Stop_Sign") && nearest->is_in_lane;
+            // Several sign boxes may share the same line. An Unknown box must
+            // not hide a classified STOP simply because it arrived first.
+            if (!nearest || (classified_stop && !nearest_stop) ||
+                (classified_stop == nearest_stop && d.distance < nearest->distance)) nearest = &d;
         }
         if (!saw_sign) return;
         sign_input_stamp_ = stamp;
@@ -122,8 +127,7 @@ private:
             sign_points_ = static_cast<int>(nearest->n_pts);
             sign_header_ = msg.header;
             real_sign_stamp_ = -1e9;
-            if (nearest->is_stop_sign && nearest->is_in_lane && std::isfinite(nearest->sign_real_prob) &&
-                nearest->sign_real_prob >= real_threshold_ && nearest->sign_real_prob <= 1.0)
+            if ((nearest->class_name == "stop_sign" || nearest->class_name == "Stop_Sign") && nearest->is_in_lane)
                 real_sign_stamp_ = stamp;
         }
         // Decisions advance once per cloud observation, not once per message
@@ -189,7 +193,7 @@ private:
     tf2_ros::Buffer buffer_;
     tf2_ros::TransformListener listener_;
     std::string base_, odom_, sign_class_;
-    double max_age_, tf_tolerance_, sign_ttl_, min_score_, real_threshold_, half_width_;
+    double max_age_, tf_tolerance_, sign_ttl_, min_score_, half_width_;
     double min_span_, line_tolerance_, max_slope_, max_gap_, sign_distance_tolerance_;
     double line_stamp_ = -1e9, line_distance_ = 0, sign_distance_ = 0;
     int line_points_ = 0, sign_points_ = 0;

@@ -208,8 +208,12 @@ std::string camera_frame;
         auto result = b;
       
         // Supply line geometry for sign candidates without changing the OCR verdict.
-        if(b.is_stop_sign || b.class_name == stop_sign_class || b.class_name == "stop_sign" || b.class_name == "unknown") {
-            if (b.is_stop_sign) result.class_name = "stop_sign";
+        if(b.class_name == stop_sign_class || b.class_name == "stop_sign" || b.class_name == "Stop_Sign" ||
+           b.class_name == "unknown" || b.class_name == "Unknown") {
+            // The classifier's label is authoritative; legacy OCR fields are derived.
+            result.is_stop_sign = b.class_name == "stop_sign" || b.class_name == "Stop_Sign";
+            result.sign_real_prob = result.is_stop_sign ? 1.0F : 0.0F;
+            result.class_name = result.is_stop_sign ? "stop_sign" : b.class_name;
 
             result.n_pts = stop_line_n;
             result.depth_valid = false;  

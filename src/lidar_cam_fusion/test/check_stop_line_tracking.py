@@ -53,7 +53,7 @@ def main():
             rclpy.spin_once(node, timeout_sec=0.05)
         obstacles = pump()
         assert [o.class_name for o in obstacles] == ['pedestrian'], obstacles
-        sign.class_name, sign.is_stop_sign, sign.sign_real_prob = 'stop_sign', True, 1.0
+        sign.class_name = 'Stop_Sign'  # Classification is sufficient; legacy fields stay false/zero.
         sign.is_in_lane = False
         assert not any(o.class_name == 'stop_sign' for o in pump())
         sign.is_in_lane = True
@@ -65,8 +65,13 @@ def main():
         assert any(o.class_name == 'pedestrian' for o in obstacles)
         for probability in (0.0, float('nan'), 1.1):
             sign.sign_real_prob = probability
-            assert not any(o.class_name == 'stop_sign' for o in pump())
-        sign.sign_real_prob = 1.0
+            assert any(o.class_name == 'stop_sign' for o in pump()), 'Legacy score blocked classified STOP'
+        for label in ('Unknown', 'unknown', 'sign'):
+            sign.class_name = label
+            sign.is_stop_sign, sign.sign_real_prob = True, 1.0
+            assert not any(o.class_name == 'stop_sign' for o in pump()), 'Legacy flag promoted unknown sign'
+        sign.class_name = 'stop_sign'
+        sign.is_stop_sign, sign.sign_real_prob = False, 0.0
         assert not any(o.class_name == 'stop_sign' for o in pump(stamp_age=2.0))
         assert any(o.class_name == 'stop_sign' for o in pump())
         sign.is_in_lane = False

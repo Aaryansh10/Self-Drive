@@ -43,16 +43,14 @@ using odometry during approach; pedestrian motion is not tracked by the braking
 model. Fresh odometry is required to finish a stop. `hold_time` remains in the
 wire interface for compatibility, but server policy determines the actual hold.
 
-Vision OCR publishes confirmed STOP signs as `stop_sign` with `is_stop_sign=true`
-and `sign_real_prob=1` (a binary verdict, not detector confidence). Pending and
-fake signs are `unknown` with false/zero validity. Fusion preserves this verdict
-and supplies the fresh `/pc_stopline` distance and actual line point.
-Generic `sign` detections are not promoted to verified STOP signs.
+The classifier's `Stop_Sign` or `stop_sign` label is authoritative. `Unknown`,
+`unknown`, and generic `sign` never request stopping, even if legacy OCR fields
+are set. Fusion canonicalizes confirmed labels to `stop_sign` and derives
+`is_stop_sign`/`sign_real_prob` for compatibility; consumers do not gate on them.
 
 The stop server accepts a `stop_sign` goal only when the latest
-`/detections_lane` array contains a verified `stop_sign` with finite authenticity
-at least `sign_real_threshold` (default 0.5, maximum 1), `is_in_lane=true`, valid depth, and a positive
-finite distance. Both the observation stamp and stream must be fresh within
+`/detections_lane` array contains a classified STOP sign with `is_in_lane=true`,
+valid stop-line depth, and a positive finite distance. Both the observation stamp and stream must be fresh within
 `detection_timeout`. Fake, unconfirmed, missing, and stale signs cannot initiate
 stopping. Once accepted, a stop completes even if the sign leaves view.
 The existing stop-line cloud must represent the relevant line; this does not

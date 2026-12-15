@@ -58,9 +58,8 @@ public:
                 const double sign_age = t - rclcpp::Time(msg->header.stamp).seconds();
                 for (const auto & d : msg->detections) {
                     if (sign_age >= -0.05 && sign_age <= detection_timeout &&
-                        d.class_name == "stop_sign" && d.is_stop_sign && d.is_in_lane &&
-                        std::isfinite(d.sign_real_prob) && d.sign_real_prob >= sign_real_threshold &&
-                        d.sign_real_prob <= 1.0F && d.depth_valid &&
+                        (d.class_name == "stop_sign" || d.class_name == "Stop_Sign") &&
+                        d.is_in_lane && d.depth_valid &&
                         std::isfinite(d.distance) && d.distance > 0.0F) {
                         valid_stop_sign_present = true;
                         valid_stop_sign_stamp = rclcpp::Time(msg->header.stamp).seconds();
@@ -97,7 +96,6 @@ private:
         declare_parameter<std::string>("drive_cmd_topic", "/cmd_vel_drive");
         declare_parameter<std::string>("lane_detections_topic", "/detections_lane");
         declare_parameter<double>("detection_timeout", 1.0);
-        declare_parameter<double>("sign_real_threshold", 0.5);
         declare_parameter<double>("odom_timeout", 1.0);
         declare_parameter<double>("pedestrian_clear_time", 0.5);
         declare_parameter<double>("control_rate_hz", 20.0);
@@ -126,10 +124,6 @@ private:
         sensor_offset = get_parameter("sensor_to_front_offset").as_double();
         goal_timeout = get_parameter("goal_timeout").as_double();
         detection_timeout = get_parameter("detection_timeout").as_double();
-        sign_real_threshold = get_parameter("sign_real_threshold").as_double();
-        if (!std::isfinite(sign_real_threshold) || sign_real_threshold <= 0.0 || sign_real_threshold > 1.0) {
-            throw std::runtime_error("sign_real_threshold must be in (0, 1]");
-        }
         odom_timeout = get_parameter("odom_timeout").as_double();
         clear_time = get_parameter("pedestrian_clear_time").as_double();
         if (odom_timeout <= 0.0 || detection_timeout <= 0.0 || clear_time < 0.0 || v_stop <= 0.0) {
@@ -379,7 +373,7 @@ private:
     // parameters
     std::string odom_topic, cmd_vel_topic;
     bool valid_stop_sign_present{false};
-    double sign_real_threshold{0.5}, valid_stop_sign_stamp{0.0};
+    double valid_stop_sign_stamp{0.0};
     bool have_lane{false}, pedestrian_present{true}, fault_latched{false};
     double lane_received{0.0}, clear_since{0.0}, detection_timeout{1.0}, clear_time{0.5};
     rclcpp::Subscription<vision_interfaces::msg::DetectionArray>::SharedPtr lane_sub;

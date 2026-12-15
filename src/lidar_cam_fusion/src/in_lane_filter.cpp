@@ -900,7 +900,7 @@ class InLaneFilter : public rclcpp::Node {
         geometry_msgs::msg::Point line_position;
         unsigned line_points = 0;
         const bool has_sign = std::any_of(output.detections.begin(), output.detections.end(), [](const auto &d) {
-            return d.is_stop_sign || d.class_name == "stop_sign" || d.class_name == "sign" || d.class_name == "unknown";
+            return d.class_name == "stop_sign" || d.class_name == "Stop_Sign" || d.class_name == "sign" || d.class_name == "unknown" || d.class_name == "Unknown";
         });
         const bool own_line = has_sign && line_in_lane(msg->header, white_fresh, yellow_fresh, line_position, line_points);
         size_t n_in = 0, n_out = 0, n_unknown = 0, n_invalid = 0, n_notf = 0;
@@ -908,7 +908,10 @@ class InLaneFilter : public rclcpp::Node {
         for (auto &item : output.detections) {
             const size_t i = idx++;
             const bool was_in_lane = item.is_in_lane;
-            if (item.is_stop_sign || item.class_name == "stop_sign" || item.class_name == "sign" || item.class_name == "unknown") {
+            if (item.class_name == "stop_sign" || item.class_name == "Stop_Sign" || item.class_name == "sign" || item.class_name == "unknown" || item.class_name == "Unknown") {
+                item.is_stop_sign = item.class_name == "stop_sign" || item.class_name == "Stop_Sign";
+                item.sign_real_prob = item.is_stop_sign ? 1.0F : 0.0F;
+                if (item.is_stop_sign) item.class_name = "stop_sign";
                 item.is_in_lane = own_line;
                 if (own_line) {
                     item.position = line_position;

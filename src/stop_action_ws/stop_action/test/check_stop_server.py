@@ -92,18 +92,13 @@ def main():
         pump(0.5)
         assert result.done() and result.result().result.success
         assert not goal('stop_sign').accepted, 'missing sign accepted'
-        sign = Detection2D(class_name='unknown', depth_valid=True, distance=0.01)
+        sign = Detection2D(class_name='Unknown', depth_valid=True, distance=0.01,
+                           is_in_lane=True, is_stop_sign=True, sign_real_prob=1.0)
         pump(0.15)
-        assert not goal('stop_sign').accepted, 'fake sign accepted'
-        sign.class_name = 'stop_sign'
-        pump(0.15)
-        assert not goal('stop_sign').accepted, 'class name alone accepted'
-        sign.is_stop_sign = True
-        for probability in (0.0, 0.49, float('nan'), 1.1):
-            sign.sign_real_prob = probability
-            pump(0.15)
-            assert not goal('stop_sign').accepted, 'invalid authenticity accepted'
-        sign.sign_real_prob = 1.0
+        assert not goal('stop_sign').accepted, 'Unknown promoted by legacy OCR fields'
+        sign.class_name = 'Stop_Sign'
+        sign.is_stop_sign, sign.sign_real_prob = False, 0.0
+        sign.is_in_lane = False
         sign.depth_valid = False
         pump(0.15)
         assert not goal('stop_sign').accepted, 'invalid depth accepted'

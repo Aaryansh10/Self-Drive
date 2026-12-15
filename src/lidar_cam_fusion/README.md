@@ -118,7 +118,7 @@ as confirmation for a stop line, even when `in_lane_unknown` is enabled.
 
 The lane-filtered detection carries the in-lane line's forward depth and a
 median lateral anchor in the detection frame. `obstacle_memory` tracks this as
-`stop_sign`. Its throttled `STOP track rejected` logs identify OCR, lane, depth,
+`stop_sign`. Its throttled `STOP track rejected` logs identify lane, depth,
 and timestamp rejection; TF failures include frame names and the actual error.
 
 Run the real fusion/lane-filter/tracker and stop-server regression with the built
@@ -131,3 +131,8 @@ ROS_DOMAIN_ID=91 python3 src/lidar_cam_fusion/test/check_stop_line_pipeline.py
 This covers a line crossing the robot's lane whose nearest percentile point is
 in the adjacent lane, reordered cloud points, unverified signs, adjacent-lane
 lines, and acceptance of the resulting stop-sign goal by the stop server.
+
+The classifier label (`Stop_Sign` or `stop_sign`) is the STOP verdict.
+`Unknown`/`unknown` and generic `sign` are excluded from tracking regardless of
+legacy `is_stop_sign` or `sign_real_prob` values. Those fields are compatibility
+outputs derived from the label, not additional eligibility checks.

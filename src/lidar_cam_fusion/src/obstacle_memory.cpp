@@ -54,7 +54,6 @@ class ObstacleMemory : public rclcpp::Node {
     max_out_of_lane = declare_parameter<int>("max_out_of_lane", 4);
     max_visible_misses = declare_parameter<int>("max_visible_misses", 10);
     
-    sign_real_threshold = declare_parameter<double>("sign_real_threshold", 0.5);
     stop_line_max_age = declare_parameter<double>("stop_line_max_age", 0.5);
 
     //publishers and subscribers
@@ -69,7 +68,7 @@ class ObstacleMemory : public rclcpp::Node {
 
     std::string odom_frame, base_frame, camera_frame;
     double gate_base, gate_range, pass_margin, max_visible_range;
-    double sign_real_threshold, stop_line_max_age;
+    double stop_line_max_age;
     double fx=0, fy=0, cx=0, cy=0;
     int confirm_hits, confirm_window, max_out_of_lane, max_visible_misses;
     uint32_t next_id = 1, image_height = 0, image_width = 0;
@@ -146,24 +145,23 @@ class ObstacleMemory : public rclcpp::Node {
     }
 
     for (const auto &detection : msg->detections) {
-      const bool sign_candidate = detection.is_stop_sign || detection.class_name == "sign" ||
-          detection.class_name == "stop_sign" || detection.class_name == "unknown";
+      const bool stop_sign = detection.class_name == "stop_sign" || detection.class_name == "Stop_Sign";
+      // Unknown/sign are not classified STOP signs, regardless of legacy flags.
+      if (detection.class_name == "unknown" || detection.class_name == "Unknown" ||
+          detection.class_name == "sign") continue;
       const double stamp = rclcpp::Time(msg->header.stamp).seconds();
       const double age = now().seconds() - stamp;
       // Fusion supplies the line position for sign candidates. Unknown/fake signs
       // must never seed a track that can absorb a later verified STOP observation.
-      if (sign_candidate) {
+      if (stop_sign) {
         const char *reason = nullptr;
-        if (!detection.is_stop_sign || !std::isfinite(detection.sign_real_prob) ||
-            detection.sign_real_prob < sign_real_threshold || detection.sign_real_prob > 1.0F)
-          reason = "OCR not verified";
-        else if (!detection.is_in_lane) reason = "stop line not in robot lane";
+        if (!detection.is_in_lane) reason = "stop line not in robot lane";
         else if (age < -0.05 || age > stop_line_max_age) reason = "observation timestamp outside freshness window";
         else if (!detection.depth_valid) reason = "no valid stop-line depth";
         if (reason) {
           RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
-              "STOP track rejected: %s (class=%s verified=%d probability=%.2f in_lane=%d depth=%d age=%.3f limit=%.3f)",
-              reason, detection.class_name.c_str(), detection.is_stop_sign, detection.sign_real_prob,
+              "STOP track rejected: %s (class=%s in_lane=%d depth=%d age=%.3f limit=%.3f)",
+              reason, detection.class_name.c_str(),
               detection.is_in_lane, detection.depth_valid, age, stop_line_max_age);
           continue;
         }
@@ -175,7 +173,7 @@ class ObstacleMemory : public rclcpp::Node {
       if (!std::isfinite(detection.distance) || detection.distance <= 0.0F ||
           !std::isfinite(detection.position.x) || !std::isfinite(detection.position.y) ||
           !std::isfinite(detection.position.z)) continue;
-      const std::string class_name = sign_candidate ? "stop_sign" : detection.class_name;
+      const std::string class_name = stop_sign ? "stop_sign" : detection.class_name;
 
       Eigen::Vector3d measurement = transform_point(Eigen::Vector3d(detection.position.x, detection.position.y, detection.position.z), odom_from_source);
 

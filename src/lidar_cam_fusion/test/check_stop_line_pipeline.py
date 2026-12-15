@@ -65,8 +65,8 @@ def main():
         line.publish(create_cloud_xyz32(header, points))
         spin(0.04)
         sign = Detection2D(class_id=5 if genuine else 6,
-                           class_name='stop_sign' if genuine else 'unknown',
-                           score=0.99, is_stop_sign=genuine, sign_real_prob=1.0 if genuine else 0.0)
+                           class_name='Stop_Sign' if genuine else 'Unknown',
+                           score=0.99)  # Legacy OCR fields intentionally left false/zero.
         raw.publish(DetectionArray(header=header, detections=[sign]))
         cloud.publish(create_cloud_xyz32(header, [(8., 0., 0.)]))
         spin(0.06)
