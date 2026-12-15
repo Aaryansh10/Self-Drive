@@ -97,6 +97,19 @@ BT::Tree tree_for(Scenario& s) {
 }
 
 int main() {
+    rclcpp::init(0, nullptr);
+    { // Exercise the real action client goal builder: line geometry uses the STOP profile.
+        Scenario s;
+        for (int i=0;i<3;++i) s.line(true, 2.75);
+        s.state->begin_intersection();
+        auto node = std::make_shared<rclcpp::Node>("stop_goal_contract_test");
+        BT::NodeConfig conf;
+        bt::StopRobot client("stop", conf, BT::RosNodeParams(node, "stop"), s.state, 0.0);
+        stop_interfaces::action::Stop::Goal goal;
+        CHECK(client.setGoal(goal));
+        CHECK(goal.target_class == "stop_sign");
+        CHECK(goal.obstacle_distance == 2.75F);
+    }
     { // Explicit real sign stops first, survives stale input, and turns in the success tick.
         Scenario s;
         auto tree = tree_for(s);
@@ -157,5 +170,6 @@ int main() {
         CHECK(d.action == bt::Action::INTERSECTION && !d.needs_stop);
         CHECK(d.distance == 2.5);
     }
+    rclcpp::shutdown();
     std::cout << "Intersection decision and XML tests passed\n";
 }

@@ -37,7 +37,7 @@ public:
         sign_distance_tolerance_ = node->declare_parameter<double>("stop_line_sign_distance_tolerance", 1.5);
         const auto line_topic = node->declare_parameter<std::string>("stop_line_topic", "/pc_stopline");
         sign_class_ = node->declare_parameter<std::string>("stop_sign_class", "sign");
-        const auto sign_topic = node->declare_parameter<std::string>("sign_detections_topic", "/detections_depth");
+        const auto sign_topic = node->declare_parameter<std::string>("sign_detections_topic", "/detections_lane");
         signs_ = node->create_subscription<vision_interfaces::msg::DetectionArray>(
             sign_topic, rclcpp::SensorDataQoS(),
             [this](vision_interfaces::msg::DetectionArray::ConstSharedPtr msg) { on_signs(*msg); });
@@ -122,7 +122,7 @@ private:
             sign_points_ = static_cast<int>(nearest->n_pts);
             sign_header_ = msg.header;
             real_sign_stamp_ = -1e9;
-            if (nearest->is_stop_sign && std::isfinite(nearest->sign_real_prob) &&
+            if (nearest->is_stop_sign && nearest->is_in_lane && std::isfinite(nearest->sign_real_prob) &&
                 nearest->sign_real_prob >= real_threshold_ && nearest->sign_real_prob <= 1.0)
                 real_sign_stamp_ = stamp;
         }

@@ -51,12 +51,19 @@ Generic `sign` detections are not promoted to verified STOP signs.
 
 The stop server accepts a `stop_sign` goal only when the latest
 `/detections_lane` array contains a verified `stop_sign` with finite authenticity
-at least `sign_real_threshold` (default 0.5, maximum 1), valid depth, and a positive
+at least `sign_real_threshold` (default 0.5, maximum 1), `is_in_lane=true`, valid depth, and a positive
 finite distance. Both the observation stamp and stream must be fresh within
 `detection_timeout`. Fake, unconfirmed, missing, and stale signs cannot initiate
 stopping. Once accepted, a stop completes even if the sign leaves view.
 The existing stop-line cloud must represent the relevant line; this does not
 introduce a new sign-to-line association algorithm.
+Obstacle memory publishes this line as a `stop_sign` entry in `/tracked_obstacles`
+after confirmation, with its actual line position and forward distance in `range`.
+Unknown/fake signs cannot seed tracks; verified signs require an in-lane line and
+expire after `stop_line_max_age` (default 0.5 s) without an eligible observation.
+The BT reads lane-filtered signs and maps its intersection stop to the server's
+`stop_sign` target while retaining the line's measured distance.
+
 The sign and its line form one stop event with one `stop_sign` goal and one
 handled-memory entry. The line supplies geometry only; it is not a separate
 BT class, action target, or braking profile.

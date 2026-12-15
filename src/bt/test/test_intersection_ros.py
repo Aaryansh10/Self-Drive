@@ -95,7 +95,7 @@ def main():
     latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     line_pub = node.create_publisher(PointCloud2,
                                      '/pc_stopline', qos_profile_sensor_data)
-    sign_pub = node.create_publisher(DetectionArray, '/detections_depth', qos_profile_sensor_data)
+    sign_pub = node.create_publisher(DetectionArray, '/detections_lane', qos_profile_sensor_data)
     gate_sub = node.create_subscription(Bool, '/lane_follow/enable', lambda m: gate_values.append(m.data), latched)
     tf = StaticTransformBroadcaster(node)
     transform = TransformStamped()
@@ -118,7 +118,7 @@ def main():
         signs = DetectionArray(header=header)
         if probability is not None:
             d = Detection2D(class_name='sign', score=0.99, is_stop_sign=candidate,
-                            sign_real_prob=probability)
+                            sign_real_prob=probability, is_in_lane=True)
             # Fusion has already filled this with stop-line depth for ALL signs.
             d.distance = sign_distance
             d.depth_valid = depth_valid

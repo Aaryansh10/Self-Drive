@@ -24,7 +24,7 @@ bt:
     # Explicit is_stop_sign=true + sign_real_prob >= threshold is required.
     # Vision OCR supplies a binary authenticity verdict through fusion. Both real and fake signs use
     # Detection2D.distance from this depth-enriched topic (already stop-line depth).
-    sign_detections_topic: /detections_depth
+    sign_detections_topic: /detections_lane
     stop_sign_class: sign
     sign_real_threshold: 0.5
     stop_line_topic: /pc_stopline  # required geometric confirmation for all intersection triggers

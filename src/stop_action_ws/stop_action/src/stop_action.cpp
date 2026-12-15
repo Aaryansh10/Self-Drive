@@ -58,7 +58,7 @@ public:
                 const double sign_age = t - rclcpp::Time(msg->header.stamp).seconds();
                 for (const auto & d : msg->detections) {
                     if (sign_age >= -0.05 && sign_age <= detection_timeout &&
-                        d.class_name == "stop_sign" && d.is_stop_sign &&
+                        d.class_name == "stop_sign" && d.is_stop_sign && d.is_in_lane &&
                         std::isfinite(d.sign_real_prob) && d.sign_real_prob >= sign_real_threshold &&
                         d.sign_real_prob <= 1.0F && d.depth_valid &&
                         std::isfinite(d.distance) && d.distance > 0.0F) {

@@ -108,6 +108,9 @@ def main():
         pump(0.15)
         assert not goal('stop_sign').accepted, 'invalid depth accepted'
         sign.depth_valid = True
+        pump(0.15)
+        assert not goal('stop_sign').accepted, 'out-of-lane stop line accepted'
+        sign.is_in_lane = True
         stamp_age = 2.0
         pump(0.15)
         assert not goal('stop_sign').accepted, 'old observation accepted'

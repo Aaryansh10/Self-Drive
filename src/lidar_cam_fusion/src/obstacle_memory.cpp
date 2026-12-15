@@ -35,6 +35,7 @@ struct Track {
     int consecutive_out_of_lane = 0;
     bool confirmed = false;
     bool matched = false;
+    double observed_at = 0.0;
 };
 
 class ObstacleMemory : public rclcpp::Node {
@@ -53,6 +54,9 @@ class ObstacleMemory : public rclcpp::Node {
     max_out_of_lane = declare_parameter<int>("max_out_of_lane", 4);
     max_visible_misses = declare_parameter<int>("max_visible_misses", 10);
     
+    sign_real_threshold = declare_parameter<double>("sign_real_threshold", 0.5);
+    stop_line_max_age = declare_parameter<double>("stop_line_max_age", 0.5);
+
     //publishers and subscribers
     camera_subscription = this->create_subscription<sensor_msgs::msg::CameraInfo>("zed_node/monocamera/camera_info", rclcpp::SensorDataQoS(), std::bind(&ObstacleMemory::camera_callback, this, std::placeholders::_1));
     detection_subscription = this->create_subscription<det>("detections_lane", rclcpp::SensorDataQoS(), std::bind(&ObstacleMemory::detection_callback, this, std::placeholders::_1));
@@ -65,6 +69,7 @@ class ObstacleMemory : public rclcpp::Node {
 
     std::string odom_frame, base_frame, camera_frame;
     double gate_base, gate_range, pass_margin, max_visible_range;
+    double sign_real_threshold, stop_line_max_age;
     double fx=0, fy=0, cx=0, cy=0;
     int confirm_hits, confirm_window, max_out_of_lane, max_visible_misses;
     uint32_t next_id = 1, image_height = 0, image_width = 0;
@@ -141,11 +146,24 @@ class ObstacleMemory : public rclcpp::Node {
     }
 
     for (const auto &detection : msg->detections) {
-      if (detection.class_name == "sign" && !detection.is_stop_sign) continue;
+      const bool sign_candidate = detection.is_stop_sign || detection.class_name == "sign" ||
+          detection.class_name == "stop_sign" || detection.class_name == "unknown";
+      const double stamp = rclcpp::Time(msg->header.stamp).seconds();
+      const double age = now().seconds() - stamp;
+      // Fusion supplies the line position for sign candidates. Unknown/fake signs
+      // must never seed a track that can absorb a later verified STOP observation.
+      if (sign_candidate && (!detection.is_stop_sign ||
+          !std::isfinite(detection.sign_real_prob) || detection.sign_real_prob < sign_real_threshold ||
+          detection.sign_real_prob > 1.0F || !detection.is_in_lane ||
+          age < -0.05 || age > stop_line_max_age)) continue;
       if(!detection.depth_valid) { 
         any_invalid = true;
         continue;
       }
+      if (!std::isfinite(detection.distance) || detection.distance <= 0.0F ||
+          !std::isfinite(detection.position.x) || !std::isfinite(detection.position.y) ||
+          !std::isfinite(detection.position.z)) continue;
+      const std::string class_name = sign_candidate ? "stop_sign" : detection.class_name;
 
       Eigen::Vector3d measurement = transform_point(Eigen::Vector3d(detection.position.x, detection.position.y, detection.position.z), odom_from_source);
 
@@ -154,7 +172,7 @@ class ObstacleMemory : public rclcpp::Node {
       // Find the nearest unmatched track of the same class
       for (size_t i = 0; i < tracks.size(); ++i) {
         const Track & candidate = tracks[i];
-        if (candidate.matched || candidate.class_id != detection.class_id)
+        if (candidate.matched || candidate.class_id != detection.class_id || candidate.class_name != class_name)
         continue;
         double distance = (candidate.position_odom - measurement).norm();
         if (distance < best_distance){
@@ -172,7 +190,8 @@ class ObstacleMemory : public rclcpp::Node {
         track.hits++;
         track.misses = 0;
         track.matched = true;
-        track.consecutive_out_of_lane = (detection.is_in_lane || detection.is_stop_sign) ? 0 : track.consecutive_out_of_lane + 1;
+        track.observed_at = stamp;
+        track.consecutive_out_of_lane = (detection.is_in_lane) ? 0 : track.consecutive_out_of_lane + 1;
 
         if (track.confirmed == false && track.hits >= confirm_hits && track.age <= confirm_window) {
           track.confirmed = true;
@@ -180,12 +199,13 @@ class ObstacleMemory : public rclcpp::Node {
         }
       }
       // Create a new track for an unmatched detection inside the lane
-      else if(detection.is_in_lane || detection.is_stop_sign) {
+      else if(detection.is_in_lane) {
         Track track;
         track.class_id = detection.class_id;
-        track.class_name = detection.is_stop_sign ? "stop_sign" : detection.class_name;
+        track.class_name = class_name;
         track.position_odom = measurement;
         track.matched = true;
+        track.observed_at = stamp;
         tracks.push_back(track);
       }
     }
@@ -229,7 +249,8 @@ class ObstacleMemory : public rclcpp::Node {
 
       bool passed = in_base.x() < -pass_margin ;
       bool out_of_lane = i->consecutive_out_of_lane >= max_out_of_lane;
-      bool stale = i->misses >= max_visible_misses;
+      bool stale = i->misses >= max_visible_misses ||
+          (i->class_name == "stop_sign" && now().seconds() - i->observed_at > stop_line_max_age);
       bool tentative_expired = i->confirmed == false && i->age > confirm_window;
 
     // Delete expired tracks
@@ -253,7 +274,10 @@ class ObstacleMemory : public rclcpp::Node {
       obstacle.position_odom.x = i->position_odom.x();
       obstacle.position_odom.y = i->position_odom.y();
       obstacle.position_odom.z = i->position_odom.z();
-      obstacle.range = std::hypot(in_base.x(), in_base.y());
+      // Stop signs represent their line: braking needs forward distance,
+      // not the diagonal range to an arbitrary supporting cloud point.
+      obstacle.range = i->class_name == "stop_sign" ? std::max(0.0, in_base.x())
+                                                    : std::hypot(in_base.x(), in_base.y());
       obstacle.hits = i->hits;
       output.obstacles.push_back(obstacle);
 
