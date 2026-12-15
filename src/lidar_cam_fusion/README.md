@@ -107,32 +107,28 @@ For standard 3D obstacles (cars, pedestrians, cones, etc.), the node fuses the 3
 # `obstacle_memory.cpp`
 
 
-## Stop-line lane association
+## Stop signs: reference perception path
 
-`in_lane_filter` also subscribes to `pc_stopline`. For sign candidates it checks
-cloud support against the robot's fitted lane boundaries instead of classifying
-one arbitrary percentile point from fusion. At least `stop_line_min_points` (5)
-points spanning `stop_line_min_span` (0.6 m) must lie in the lane, within
-`stop_line_max_age` (0.5 s) of the detection. Missing lane geometry is not treated
-as confirmation for a stop line, even when `in_lane_unknown` is enabled.
+The lane filter uses `pc_whitelane` and `pc_yellowlane` (`PointCloud2`, sensor
+QoS), matching the supplied working implementation. Fusion assigns the fresh
+`pc_stopline` position/depth to `stop_sign`. The original lane filter tests that
+position against its fitted lane boundaries and publishes `is_in_lane`.
 
-The lane-filtered detection carries the in-lane line's forward depth and a
-median lateral anchor in the detection frame. `obstacle_memory` tracks this as
-`stop_sign`. Its throttled `STOP track rejected` logs identify lane, depth,
-and timestamp rejection; TF failures include frame names and the actual error.
+Obstacle memory uses the reference confirmation, matching, and expiry rules.
+`stop_sign`/`Stop_Sign` is the STOP label; `unknown`/`Unknown` and generic `sign`
+are excluded, regardless of legacy OCR fields. STOP signs must pass the same
+in-lane gate as other tracked obstacles. No additional 0.5-second tracker expiry
+or second stop-line cloud validator is applied.
 
-Run the real fusion/lane-filter/tracker and stop-server regression with the built
-workspace sourced (no simulator required):
+The BT maps tracked `stop_sign` to the stop action, using `position_base.x` as
+line distance. Completed stop-sign IDs are handled once; pedestrians can stop
+again. Intersection traversal remains a separate decision and does not add a
+second stop for the same sign in the default configuration.
+
+Run the perception/server checks with the built workspace sourced:
 
 ```bash
 ROS_DOMAIN_ID=91 python3 src/lidar_cam_fusion/test/check_stop_line_pipeline.py
+ROS_DOMAIN_ID=93 python3 src/lidar_cam_fusion/test/check_stop_line_tracking.py
+ROS_DOMAIN_ID=95 python3 src/bt/test/check_tracked_stop_ros.py
 ```
-
-This covers a line crossing the robot's lane whose nearest percentile point is
-in the adjacent lane, reordered cloud points, unverified signs, adjacent-lane
-lines, and acceptance of the resulting stop-sign goal by the stop server.
-
-The classifier label (`Stop_Sign` or `stop_sign`) is the STOP verdict.
-`Unknown`/`unknown` and generic `sign` are excluded from tracking regardless of
-legacy `is_stop_sign` or `sign_real_prob` values. Those fields are compatibility
-outputs derived from the label, not additional eligibility checks.

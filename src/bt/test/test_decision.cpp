@@ -142,7 +142,7 @@ int main() {
     dc.mark_handled(sent, t);
     CHECK(feed(dc, {det("pedestrian", 0.3, 42)}, t, 30).action == Action::STOP);
   }
-  { // Roadside stop signs bypass the lane-width clutter filter.
+  { // STOP line tracks already passed the lane filter upstream.
     Decider dc(make_cfg()); double t = 0;
     auto sign = det("stop_sign", 2.5, 42); sign.local_y = 2.0;
     CHECK(feed(dc, {sign}, t, 2).action == Action::STOP);

@@ -35,7 +35,7 @@ class Fusion : public rclcpp::Node {
         //parameters
         auto flat = declare_parameter<std::vector<std::string>>("ipm_classes", std::vector<std::string>{"pothole", "tyre"});
         ipm_classes.insert(flat.begin(), flat.end());
-        stop_sign_class      = this->declare_parameter<std::string>("stop_sign_class", "sign");
+        stop_sign_class      = this->declare_parameter<std::string>("stop_sign_class", "stop_sign");
         stop_line_max_age    = this->declare_parameter<double>("stop_line_max_age", 0.5); 
         stop_line_min_points = this->declare_parameter<int>("stop_line_min_points", 5);
         stop_line_percentile = this->declare_parameter<double>("stop_line_percentile", 0.1); 

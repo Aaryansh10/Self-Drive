@@ -126,8 +126,9 @@ namespace bt
 				if (!std::isfinite(d.distance) || d.distance < min_distance)
 					continue;
 
-				// Filter out clutter that is physically way outside our lane width (using local base frame Y)
-				if (std::abs(d.local_y) > cfg_.max_lateral_offset)
+				// STOP line positions have already passed the upstream lane filter.
+				// Apply the extra lateral clutter filter only to other classes.
+				if (d.cls != "stop_sign" && std::abs(d.local_y) > cfg_.max_lateral_offset)
 					continue;
 				if (r.mark_stop_sign && d.distance <= r.trigger_distance) 
 					stop_sign_time_ = std::isfinite(d.observed_at) ? d.observed_at : now;
@@ -138,7 +139,8 @@ namespace bt
 				if (d.distance > r.trigger_distance)
 					continue; // not close enough yet
 
-				if ((r.action == Action::CHANGE || r.action == Action::INTERSECTION) && handled(d, now))
+				if ((r.action == Action::CHANGE || r.action == Action::INTERSECTION ||
+				     (r.action == Action::STOP && d.cls == "stop_sign")) && handled(d, now))
 					continue; // already dealt with
 
 				Cand &c = best[slot(r.action)];
@@ -185,7 +187,8 @@ namespace bt
 		// Call when a action for exactly this decision (the one the goal was sent for) succeeded.
 		void mark_handled(const Decision &d, double now)
 		{
-			if (d.action != Action::CHANGE && d.action != Action::INTERSECTION)
+			if (d.action != Action::CHANGE && d.action != Action::INTERSECTION &&
+			    !(d.action == Action::STOP && d.cls == "stop_sign"))
 				return;
 
 			Handled h;
@@ -242,6 +245,9 @@ namespace bt
 					h.last_seen = now;
 					return true;
 				}
+
+				// Tracked STOP events are handled by ID; a new line can have a new ID.
+				if (d.cls == "stop_sign" && d.id >= 0 && h.id >= 0) continue;
 
 				// 2. Fixed World-Space Exclusion (1.8m around physical obstacle location)
 				double dx = d.x - h.x;

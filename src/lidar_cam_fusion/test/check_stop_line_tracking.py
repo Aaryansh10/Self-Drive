@@ -8,6 +8,7 @@ import rclpy
 from rclpy.duration import Duration
 from ament_index_python.packages import get_package_prefix
 from geometry_msgs.msg import TransformStamped
+from sensor_msgs.msg import CameraInfo
 from fusion_interfaces.msg import TrackedObstacleArray
 from tf2_ros.static_transform_broadcaster import StaticTransformBroadcaster
 from vision_interfaces.msg import DetectionArray, Detection2D
@@ -16,6 +17,7 @@ from vision_interfaces.msg import DetectionArray, Detection2D
 def main():
     rclpy.init()
     node = rclpy.create_node('stop_line_tracking_test')
+    camera = node.create_publisher(CameraInfo, '/zed_node/monocamera/camera_info', 10)
     pub = node.create_publisher(DetectionArray, '/detections_lane', 10)
     outputs = []
     sub = node.create_subscription(TrackedObstacleArray, '/tracked_obstacles', outputs.append, 10)
@@ -41,6 +43,8 @@ def main():
             msg.header.frame_id = 'link_base'
             msg.header.stamp = (node.get_clock().now() - Duration(seconds=stamp_age)).to_msg()
             msg.detections = [sign, pedestrian]
+            camera.publish(CameraInfo(header=msg.header, width=640, height=480,
+                                      k=[100., 0., 320., 0., 100., 240., 0., 0., 1.]))
             pub.publish(msg)
             rclpy.spin_once(node, timeout_sec=0.03)
             time.sleep(0.02)
@@ -60,7 +64,7 @@ def main():
         obstacles = pump()
         lines = [o for o in obstacles if o.class_name == 'stop_sign']
         assert len(lines) == 1, obstacles
-        assert abs(lines[0].range - 3.0) < 1e-5, lines[0]
+        assert abs(lines[0].position_base.x - 3.0) < 1e-5, lines[0]
         assert abs(lines[0].position_base.y - 0.8) < 1e-5
         assert any(o.class_name == 'pedestrian' for o in obstacles)
         for probability in (0.0, float('nan'), 1.1):
@@ -72,7 +76,8 @@ def main():
             assert not any(o.class_name == 'stop_sign' for o in pump()), 'Legacy flag promoted unknown sign'
         sign.class_name = 'stop_sign'
         sign.is_stop_sign, sign.sign_real_prob = False, 0.0
-        assert not any(o.class_name == 'stop_sign' for o in pump(stamp_age=2.0))
+        # Preserve reference memory behavior: no added 0.5 s timestamp rejection.
+        assert any(o.class_name == 'stop_sign' for o in pump(stamp_age=2.0))
         assert any(o.class_name == 'stop_sign' for o in pump())
         sign.is_in_lane = False
         assert not any(o.class_name == 'stop_sign' for o in pump())

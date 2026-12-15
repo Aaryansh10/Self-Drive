@@ -56,11 +56,11 @@ stopping. Once accepted, a stop completes even if the sign leaves view.
 The existing stop-line cloud must represent the relevant line; this does not
 introduce a new sign-to-line association algorithm.
 Obstacle memory publishes this line as a `stop_sign` entry in `/tracked_obstacles`
-after confirmation, with its actual line position and forward distance in `range`.
-Unknown/fake signs cannot seed tracks; verified signs require an in-lane line and
-expire after `stop_line_max_age` (default 0.5 s) without an eligible observation.
-The BT reads lane-filtered signs and maps its intersection stop to the server's
-`stop_sign` target while retaining the line's measured distance.
+after confirmation, with its actual line position and the reference planar `range`.
+Unknown/fake signs cannot seed tracks; classified STOP signs require an in-lane line.
+The BT's `stop_sign` rule sends the tracked line's `position_base.x` to the server,
+then remembers the completed track ID to avoid repeated stops. The default
+intersection rule does not request another stop for the same sign.
 
 The sign and its line form one stop event with one `stop_sign` goal and one
 handled-memory entry. The line supplies geometry only; it is not a separate

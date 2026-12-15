@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise real fusion -> lane filter -> memory using a line across two lanes.
+"""Exercise real fusion -> lane filter -> memory using the reference point-cloud lane inputs.
 
 Source the built workspace and run on an isolated ROS_DOMAIN_ID.
 """
@@ -10,9 +10,7 @@ import rclpy
 from ament_index_python.packages import get_package_prefix
 from rclpy.action import ActionClient
 from stop_interfaces.action import Stop
-from rclpy.qos import QoSProfile, DurabilityPolicy
 from geometry_msgs.msg import TransformStamped
-from nav_msgs.msg import OccupancyGrid
 from sensor_msgs.msg import CameraInfo, PointCloud2
 from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
 from std_msgs.msg import Header
@@ -35,9 +33,8 @@ def main():
     camera = node.create_publisher(CameraInfo, '/zed_node/monocamera/camera_info', 10)
     line = node.create_publisher(PointCloud2, '/pc_stopline', 10)
     cloud = node.create_publisher(PointCloud2, '/obstacle_cloud', 10)
-    latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-    maps = [node.create_publisher(OccupancyGrid, '/lane_map/' + name, latched)
-            for name in ('white', 'yellow')]
+    lane_clouds = [node.create_publisher(PointCloud2, '/pc_' + name + 'lane', 10)
+                   for name in ('white', 'yellow')]
     depths, lanes, tracks = [], [], []
     node.create_subscription(DetectionArray, '/detections_depth', depths.append, 10)
     node.create_subscription(DetectionArray, '/detections_lane', lanes.append, 10)
@@ -54,14 +51,8 @@ def main():
         header = Header(stamp=node.get_clock().now().to_msg(), frame_id='link_base')
         camera.publish(CameraInfo(header=header, width=640, height=480,
                                   k=[100., 0., 320., 0., 100., 240., 0., 0., 1.]))
-        for pub, y in zip(maps, (-1.85, 1.85)):
-            grid = OccupancyGrid(header=header)
-            grid.info.resolution = 0.1
-            grid.info.width, grid.info.height = 100, 1
-            grid.info.origin.position.y = y - 0.05
-            grid.info.origin.orientation.w = 1.0
-            grid.data = [100] * 100
-            pub.publish(grid)
+        for pub, y in zip(lane_clouds, (-1.85, 1.85)):
+            pub.publish(create_cloud_xyz32(header, [(i / 10., y, 0.) for i in range(100)]))
         line.publish(create_cloud_xyz32(header, points))
         spin(0.04)
         sign = Detection2D(class_id=5 if genuine else 6,
@@ -91,12 +82,12 @@ def main():
                                            stdout=log, stderr=subprocess.STDOUT))
         assert stop_client.wait_for_server(timeout_sec=5.0), 'No stop action server'
         spin(1.0)
-        # The nearest percentile point is outside our lane, but the line crosses it.
-        crossing = [(3.0 + i * 0.001, -4.0 + i * 0.1, 0.) for i in range(81)]
+        # Use the original pipeline: fusion's line point is checked against raw lane clouds.
+        crossing = [(3.0 + i * 0.001, -0.5 + i * 0.1, 0.) for i in range(11)]
         result = run(crossing)
         d = depths[-1].detections[0]
         lane = lanes[-1].detections[0]
-        assert d.depth_valid and d.position.y < -1.85, d
+        assert d.depth_valid and abs(d.position.y) < 1.85, d
         assert result, f'Crossing line lost: depth y={d.position.y}, lane={lane.is_in_lane}, depth_valid={lane.depth_valid}'
         assert len(result) == 1 and 3.0 <= result[0].range <= 3.1, result
         assert abs(result[0].position_base.y) < 1.85

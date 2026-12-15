@@ -25,7 +25,7 @@ bt:
     # Both classified STOP signs and unknown signs carry
     # Detection2D.distance from this depth-enriched topic (already stop-line depth).
     sign_detections_topic: /detections_lane
-    stop_sign_class: sign
+    stop_sign_class: stop_sign
     stop_line_topic: /pc_stopline  # required geometric confirmation for all intersection triggers
     stop_line_min_points: 10
     stop_line_half_width: 1.2
@@ -45,12 +45,12 @@ bt:
     intersection_hold: 20.0
     stop_sign_ttl: 20.0
 
-    # Obstacles come from /tracked_obstacles; sign/stopline are synthesized from
-    # the independent intersection inputs above. action = stop | change | intersection | none
-    class_name: ["pedestrian", "sign", "barrel", "tyre", "pothole", "stopline"]
+    # STOP signs use the same tracked-obstacle path as pedestrians. The independent
+    # stopline input still requests intersection traversal, without a second stop.
+    class_name: ["pedestrian", "stop_sign", "barrel", "tyre", "pothole", "stopline"]
     classes:
       pedestrian: {action: stop, trigger_distance: 5.0}
-      sign:   {action: stop, trigger_distance: 5.0, mark_stop_sign: true}
+      stop_sign: {action: stop, trigger_distance: 5.0}
       barrel:     {action: change, trigger_distance: 3.96}
       tyre:        {action: change, trigger_distance: 3.96}
       pothole:    {action: change, trigger_distance: 3.96}

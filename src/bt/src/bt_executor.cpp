@@ -129,7 +129,8 @@ int main(int argc, char **argv)
 				d.score = 1.0; 
 				d.n_pts = static_cast<int>(it.hits);
 				d.valid = true; 
-				d.distance = it.range;
+				// A STOP track represents the painted line: brake by forward distance.
+				d.distance = it.class_name == "stop_sign" ? it.position_base.x : it.range;
 				d.id = static_cast<int>(it.id);
 				
 				// Use position_odom so spatial memory stays fixed in world frame!
