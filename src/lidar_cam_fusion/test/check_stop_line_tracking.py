@@ -28,12 +28,12 @@ def main():
     transform.transform.rotation.w = 1.0
     tf.sendTransform(transform)
     executable = Path(get_package_prefix('lidar_cam_fusion')) / 'lib/lidar_cam_fusion/obstacle_memory'
-    process = subprocess.Popen([str(executable), '--ros-args', '-p', 'use_sim_time:=false'])
+    process = subprocess.Popen([str(executable), '--ros-args', '-p', 'use_sim_time:=false', '-p', 'stop_event_timeout:=2.0'])
     sign = Detection2D(class_id=4, class_name='unknown', depth_valid=True,
-                       distance=3.0, is_in_lane=True)
+                       distance=3.0, is_in_lane=True, score=0.9)
     sign.position.x, sign.position.y = 3.0, 0.8
     pedestrian = Detection2D(class_id=1, class_name='pedestrian', depth_valid=True,
-                             distance=4.0, is_in_lane=True)
+                             distance=4.0, is_in_lane=True, score=0.9)
     pedestrian.position.x = 4.0
 
     def pump(seconds=0.7, stamp_age=0.0):
@@ -73,7 +73,8 @@ def main():
         for label in ('Unknown', 'unknown', 'sign'):
             sign.class_name = label
             sign.is_stop_sign, sign.sign_real_prob = True, 1.0
-            assert not any(o.class_name == 'stop_sign' for o in pump()), 'Legacy flag promoted unknown sign'
+            pump()  # Unknown never refreshes the remembered event.
+        assert not any(o.class_name == 'stop_sign' for o in pump(2.2)), 'Unknown refreshed the event TTL'
         sign.class_name = 'stop_sign'
         sign.is_stop_sign, sign.sign_real_prob = False, 0.0
         # Preserve reference memory behavior: no added 0.5 s timestamp rejection.

@@ -33,6 +33,7 @@ struct Track {
     int age = 1;
     int misses = 0;
     int consecutive_out_of_lane = 0;
+    double last_seen = 0.0;
     bool confirmed = false;
     bool matched = false;
 };
@@ -49,6 +50,7 @@ class ObstacleMemory : public rclcpp::Node {
     pass_margin = declare_parameter<double>("pass_margin", 0.5);
     max_visible_range = declare_parameter<double>("max_visible_range", 12.0);
     confirm_hits = declare_parameter<int>("confirm_hits", 3);
+    stop_event_timeout = declare_parameter<double>("stop_event_timeout", 20.0);
     confirm_window = declare_parameter<int>("confirm_window", 10);
     max_out_of_lane = declare_parameter<int>("max_out_of_lane", 4);
     max_visible_misses = declare_parameter<int>("max_visible_misses", 10);
@@ -64,7 +66,7 @@ class ObstacleMemory : public rclcpp::Node {
     private:
 
     std::string odom_frame, base_frame, camera_frame;
-    double gate_base, gate_range, pass_margin, max_visible_range;
+    double gate_base, gate_range, pass_margin, max_visible_range, stop_event_timeout;
     double fx=0, fy=0, cx=0, cy=0;
     int confirm_hits, confirm_window, max_out_of_lane, max_visible_misses;
     uint32_t next_id = 1, image_height = 0, image_width = 0;
@@ -149,6 +151,12 @@ class ObstacleMemory : public rclcpp::Node {
         continue;
       }
 
+      if (!std::isfinite(detection.position.x) || !std::isfinite(detection.position.y) ||
+          !std::isfinite(detection.position.z)) continue;
+      const bool stop_target = detection.class_name == "stop_sign" ||
+          detection.class_name == "Stop_Sign" || detection.class_name == "pedestrian";
+      if (stop_target && detection.score < 0.5) continue;
+
       Eigen::Vector3d measurement = transform_point(Eigen::Vector3d(detection.position.x, detection.position.y, detection.position.z), odom_from_source);
 
       int best_index = -1;
@@ -169,7 +177,8 @@ class ObstacleMemory : public rclcpp::Node {
       if (best_index >= 0) {
         Track &track = tracks[best_index];
       // Smooth the position estimate
-        double gain = std::max(1.0/(track.hits + 1.0) , 0.2);
+        double gain = track.class_name == "pedestrian" ? 1.0 : std::max(1.0/(track.hits + 1.0), 0.2);
+        track.last_seen = now().seconds();
         track.position_odom += gain * (measurement - track.position_odom);
         track.hits++;
         track.misses = 0;
@@ -187,6 +196,13 @@ class ObstacleMemory : public rclcpp::Node {
         track.class_id = detection.class_id;
         track.class_name = detection.class_name == "Stop_Sign" ? "stop_sign" : detection.class_name;
         track.position_odom = measurement;
+        track.last_seen = now().seconds();
+        // Classification and lane membership already validated upstream. Do not
+        // wait for three camera frames before starting a safety stop.
+        if (stop_target) {
+          track.confirmed = true;
+          track.id = next_id++;
+        }
         track.matched = true;
         tracks.push_back(track);
       }
@@ -231,7 +247,11 @@ class ObstacleMemory : public rclcpp::Node {
 
       bool passed = in_base.x() < -pass_margin ;
       bool out_of_lane = i->consecutive_out_of_lane >= max_out_of_lane;
-      bool stale = i->misses >= max_visible_misses;
+      // A sign track is positioned at its stop LINE, not at the sign in
+      // the image. Line visibility cannot establish whether the sign vanished.
+      bool stale = i->class_name == "stop_sign"
+          ? now().seconds() - i->last_seen > stop_event_timeout
+          : i->misses >= max_visible_misses;
       bool tentative_expired = i->confirmed == false && i->age > confirm_window;
 
     // Delete expired tracks

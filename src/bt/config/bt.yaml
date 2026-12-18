@@ -15,7 +15,7 @@ bt:
     min_points: 1
     min_distance: 0.05             # m, closer readings are ignored
     confirm_change: 4             # consecutive detection lists before CHANGE is reported
-    confirm_stop: 2               # consecutive detection lists before STOP is reported
+    confirm_stop: 1               # consecutive detection lists before STOP is reported
     hold_time: 0.5                # s, an action survives brief detection dropouts
     handled_ttl: 30.0             # s, forget a handled obstacle id after this long unseen
     pseudo_ttl: 2.0               # s, forget a handled id-less obstacle after this long unseen
@@ -42,11 +42,12 @@ bt:
     intersection_turns: ["straight", "right", "straight"]
     road_width: 7.4               # In m
     confirm_intersection: 3
+    require_stop_before_intersection: true # raw stop lines alone never start traversal
     intersection_hold: 20.0
     stop_sign_ttl: 20.0
 
     # STOP signs use the same tracked-obstacle path as pedestrians. The independent
-    # stopline input still requests intersection traversal, without a second stop.
+    # stopline input is diagnostic until the corresponding sign stop succeeds.
     class_name: ["pedestrian", "stop_sign", "barrel", "tyre", "pothole", "stopline"]
     classes:
       pedestrian: {action: stop, trigger_distance: 5.0}

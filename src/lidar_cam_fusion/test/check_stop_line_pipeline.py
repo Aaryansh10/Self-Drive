@@ -73,7 +73,8 @@ def main():
             log = open('/tmp/stop_pipeline_' + name + '.log', 'w')
             logs.append(log)
             processes.append(subprocess.Popen([str(root / name), '--ros-args',
-                '-p', 'use_sim_time:=false', *(['-p', 'debug:=false'] if name == 'in_lane_filter' else [])],
+                '-p', 'use_sim_time:=false', *(['-p', 'debug:=false'] if name == 'in_lane_filter' else
+                               ['-p', 'stop_event_timeout:=1.0'] if name == 'obstacle_memory' else [])],
                 stdout=log, stderr=subprocess.STDOUT))
         server = Path(get_package_prefix('stop_action')) / 'lib/stop_action/stop_action'
         log = open('/tmp/stop_pipeline_stop_action.log', 'w')

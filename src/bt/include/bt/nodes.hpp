@@ -184,6 +184,22 @@ class StopRobot : public BT::RosActionNode<stop_interfaces::action::Stop> {
         std::shared_ptr<SharedState> state_;
     };
 
+    class EnableLaneFollowing : public BT::SyncActionNode {
+    public:
+        EnableLaneFollowing(const std::string& name, const BT::NodeConfig& config,
+                            rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr publisher)
+            : BT::SyncActionNode(name, config), pub_(std::move(publisher)) {}
+        static BT::PortsList providedPorts() { return {}; }
+        BT::NodeStatus tick() override {
+            std_msgs::msg::Bool msg;
+            msg.data = true;
+            pub_->publish(msg);
+            return BT::NodeStatus::SUCCESS;
+        }
+    private:
+        rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub_;
+    };
+
     class DisableLaneFollowing : public BT::SyncActionNode {
     public:
         DisableLaneFollowing(const std::string& name, const BT::NodeConfig& config,
@@ -200,7 +216,7 @@ class StopRobot : public BT::RosActionNode<stop_interfaces::action::Stop> {
         rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub_;
     };
 
-	// Default behaviour: tells path_bridge lane following is enabled while this node runs, disabled when it is halted.
+	// Default behaviour: enables lane following. The next branch explicitly takes over the gate.
 	// (Needs the enable gate in path_bridge; without it the messages are simply ignored.)
 	class LaneFollowing : public BT::StatefulActionNode
 	{
@@ -216,7 +232,9 @@ class StopRobot : public BT::RosActionNode<stop_interfaces::action::Stop> {
 			return BT::NodeStatus::RUNNING;
 		}
 		BT::NodeStatus onRunning() override { return BT::NodeStatus::RUNNING; }
-		void onHalted() override { publish(false); }
+		// Gate ownership transfers explicitly to the next branch. Halting this
+        // leaf must not overwrite the stop branch's approach-enable command.
+        void onHalted() override {}
 
 	private:
 		void publish(bool enable)

@@ -60,6 +60,7 @@ int main(int argc, char **argv)
 	cfg.min_points = node->declare_parameter<int>("min_points", cfg.min_points);
 	cfg.min_distance = node->declare_parameter<double>("min_distance", cfg.min_distance);
 	cfg.confirm_change = node->declare_parameter<int>("confirm_change", cfg.confirm_change);
+	cfg.require_stop_before_intersection = node->declare_parameter<bool>("require_stop_before_intersection", true);
 	cfg.confirm_stop = node->declare_parameter<int>("confirm_stop", cfg.confirm_stop);
 	cfg.hold_time = node->declare_parameter<double>("hold_time", cfg.hold_time);
 	cfg.handled_ttl = node->declare_parameter<double>("handled_ttl", cfg.handled_ttl);
@@ -129,8 +130,8 @@ int main(int argc, char **argv)
 				d.score = 1.0; 
 				d.n_pts = static_cast<int>(it.hits);
 				d.valid = true; 
-				// A STOP track represents the painted line: brake by forward distance.
-				d.distance = it.class_name == "stop_sign" ? it.position_base.x : it.range;
+				// Brake by forward clearance for both stop lines and pedestrians.
+				d.distance = (it.class_name == "stop_sign" || it.class_name == "pedestrian") ? it.position_base.x : it.range;
 				d.id = static_cast<int>(it.id);
 				
 				// Use position_odom so spatial memory stays fixed in world frame!
@@ -166,6 +167,7 @@ int main(int argc, char **argv)
 	factory.registerNodeType<bt::BeginIntersection>("BeginIntersection", state);
 	factory.registerNodeType<bt::MarkIntersectionStopped>("MarkIntersectionStopped", state);
 	factory.registerNodeType<bt::RetryOnNextTick>("RetryOnNextTick");
+	factory.registerNodeType<bt::EnableLaneFollowing>("EnableLaneFollowing", lane_gate);
 	factory.registerNodeType<bt::DisableLaneFollowing>("DisableLaneFollowing", lane_gate);
 	factory.registerNodeType<bt::LaneFollowing>("LaneFollowing", lane_gate);
 	factory.registerNodeType<bt::LaneChange>("LaneChange", BT::RosNodeParams(node, lane_change_action), state, min_retry);

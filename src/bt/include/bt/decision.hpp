@@ -73,6 +73,7 @@ namespace bt
 	struct DecisionConfig
 	{
 		std::map<std::string, ClassRule> classes;
+		bool require_stop_before_intersection = true;
 		double min_score = 0.5;
 		int min_points = 1;
 		double min_distance = 0.5; // m, closer readings are treated as garbage
@@ -126,9 +127,9 @@ namespace bt
 				if (!std::isfinite(d.distance) || d.distance < min_distance)
 					continue;
 
-				// STOP line positions have already passed the upstream lane filter.
-				// Apply the extra lateral clutter filter only to other classes.
-				if (d.cls != "stop_sign" && std::abs(d.local_y) > cfg_.max_lateral_offset)
+				// STOP targets have already passed the upstream lane filter.
+				// A narrower fixed lateral gate here can delay pedestrian stops.
+				if (r.action != Action::STOP && std::abs(d.local_y) > cfg_.max_lateral_offset)
 					continue;
 				if (r.mark_stop_sign && d.distance <= r.trigger_distance) 
 					stop_sign_time_ = std::isfinite(d.observed_at) ? d.observed_at : now;

@@ -54,7 +54,6 @@ public:
             [this](vision_interfaces::msg::DetectionArray::ConstSharedPtr msg) {
                 const double t = now().seconds();
                 bool occupied = false;
-                valid_stop_sign_present = false;
                 const double sign_age = t - rclcpp::Time(msg->header.stamp).seconds();
                 for (const auto & d : msg->detections) {
                     if (sign_age >= -0.05 && sign_age <= detection_timeout &&
@@ -63,10 +62,27 @@ public:
                         std::isfinite(d.distance) && d.distance > 0.0F) {
                         valid_stop_sign_present = true;
                         valid_stop_sign_stamp = rclcpp::Time(msg->header.stamp).seconds();
+                        valid_stop_sign_s = odometer + d.distance - sensor_offset -
+                            std::max(0.0, v_meas) * std::max(0.0, sign_age);
+                    }
+                    if (sign_age >= -0.05 && sign_age <= detection_timeout &&
+                        d.class_name == "pedestrian" && d.is_in_lane && d.depth_valid &&
+                        std::isfinite(d.position.x) && d.position.x > 0.0) {
+                        // Use forward clearance, not radial range; never let a
+                        // smoothed/stale track put a closer live pedestrian farther away.
+                        const double anchor = odometer + d.position.x - sensor_offset -
+                            std::max(0.0, v_meas) * std::max(0.0, sign_age);
+                        if (t - pedestrian_distance_stamp > detection_timeout)
+                            pedestrian_s = anchor;
+                        else pedestrian_s = std::min(pedestrian_s, anchor);
+                        pedestrian_distance_stamp = t;
+                        if (goal_handle && target_class == "pedestrian" && have_distance)
+                            obstacle_s = std::min(obstacle_s, anchor);
                     }
                     // Invalid pedestrian depth is not evidence that the lane is clear.
                     if (d.class_name == "pedestrian" && (!d.depth_valid || d.is_in_lane)) occupied = true;
                 }
+                if (sign_age < -0.05 || sign_age > detection_timeout) return;
                 if (occupied || !have_lane || t - lane_received > detection_timeout) clear_since = t;
                 pedestrian_present = occupied;
                 lane_received = t;
@@ -96,6 +112,8 @@ private:
         declare_parameter<std::string>("drive_cmd_topic", "/cmd_vel_drive");
         declare_parameter<std::string>("lane_detections_topic", "/detections_lane");
         declare_parameter<double>("detection_timeout", 1.0);
+        declare_parameter<double>("stop_event_timeout", 20.0);
+        declare_parameter<double>("stop_event_distance_tolerance", 1.5);
         declare_parameter<double>("odom_timeout", 1.0);
         declare_parameter<double>("pedestrian_clear_time", 0.5);
         declare_parameter<double>("control_rate_hz", 20.0);
@@ -124,6 +142,8 @@ private:
         sensor_offset = get_parameter("sensor_to_front_offset").as_double();
         goal_timeout = get_parameter("goal_timeout").as_double();
         detection_timeout = get_parameter("detection_timeout").as_double();
+        stop_event_timeout = get_parameter("stop_event_timeout").as_double();
+        stop_event_tolerance = get_parameter("stop_event_distance_tolerance").as_double();
         odom_timeout = get_parameter("odom_timeout").as_double();
         clear_time = get_parameter("pedestrian_clear_time").as_double();
         if (odom_timeout <= 0.0 || detection_timeout <= 0.0 || clear_time < 0.0 || v_stop <= 0.0) {
@@ -135,14 +155,24 @@ private:
         }
 
         default_profile = read_profile("default_profile.", "default_profile");
-        const auto profile_names = get_parameter("profile_names").as_string_array();
+        auto profile_names = get_parameter("profile_names").as_string_array();
+        // Supported stop classes always have their own defaults, even when
+        // launched directly or when profile_names is omitted from a YAML file.
+        for (const std::string name : {"pedestrian", "stop_sign"})
+            if (std::find(profile_names.begin(), profile_names.end(), name) == profile_names.end())
+                profile_names.push_back(name);
         for (const auto & name : profile_names) {
             if (name.empty()) continue;
             const std::string prefix = "profiles." + name + ".";
-            declare_parameter<double>(prefix + "min_distance", default_profile.min_distance);
-            declare_parameter<double>(prefix + "max_distance", default_profile.max_distance);
+            const Profile defaults = name == "pedestrian" ? Profile{1.5, 2.1, 2.2} :
+                name == "stop_sign" ? Profile{0.05, 0.3, 2.2} : default_profile;
+            declare_parameter<double>(prefix + "min_distance", defaults.min_distance);
+            declare_parameter<double>(prefix + "max_distance", defaults.max_distance);
             declare_parameter<double>(prefix + "max_speed", default_profile.max_speed);
             profiles[name] = read_profile(prefix, name);
+            RCLCPP_INFO(get_logger(), "Stop profile %s: allowed gap [%.2f, %.2f] m, target %.2f m",
+                name.c_str(), profiles[name].min_distance, profiles[name].max_distance,
+                target_gap(profiles[name], target_fraction));
         }
     }
 
@@ -183,9 +213,14 @@ private:
             return rclcpp_action::GoalResponse::REJECT;
         }
         if (goal->target_class == "stop_sign" &&
-            (!have_lane || !valid_stop_sign_present || now().seconds() - lane_received > detection_timeout ||
-             now().seconds() - valid_stop_sign_stamp > detection_timeout)) {
-            RCLCPP_WARN(get_logger(), "Rejecting stop-sign goal: no fresh verified stop sign");
+            (!valid_stop_sign_present || now().seconds() - valid_stop_sign_stamp > stop_event_timeout ||
+             valid_stop_sign_s - odometer < -0.5 ||
+             !std::isfinite(goal->obstacle_distance) ||
+             std::abs(valid_stop_sign_s - odometer - (goal->obstacle_distance - sensor_offset)) > stop_event_tolerance)) {
+            RCLCPP_WARN(get_logger(),
+                "Rejecting stop-sign goal: no matching remembered in-lane stop event (seen=%d, age=%.2f s, remembered=%.2f m, goal=%.2f m)",
+                valid_stop_sign_present, now().seconds() - valid_stop_sign_stamp,
+                valid_stop_sign_s - odometer, goal->obstacle_distance);
             return rclcpp_action::GoalResponse::REJECT;
         }
         if (!std::isfinite(goal->hold_time) || !(goal->hold_time >= 0.0F)) {
@@ -226,6 +261,23 @@ private:
             RCLCPP_WARN(get_logger(), "Goal has no obstacle_distance: braking to a halt immediately");
         }
 
+        if (target_class == "stop_sign" && have_distance) {
+            // The BT distance can lag the robot while a goal travels through
+            // tracking and action discovery. Keep the validated line's anchor;
+            // do not place it d0 metres ahead of the robot a second time.
+            obstacle_s = valid_stop_sign_s;
+            last_distance = obstacle_s - odometer;
+        }
+        if (target_class == "pedestrian" && have_distance &&
+            now().seconds() - pedestrian_distance_stamp <= detection_timeout) {
+            obstacle_s = std::min(obstacle_s, pedestrian_s);
+            last_distance = obstacle_s - odometer;
+        }
+        if (have_distance && last_distance < profile.min_distance) {
+            RCLCPP_WARN(get_logger(),
+                "Late %s goal: clearance %.2f m already below configured minimum %.2f m; braking immediately",
+                target_class.c_str(), last_distance, profile.min_distance);
+        }
         state = State::MONITORING;
         v_cmd = 0.0;
         trigger_speed = 0.0;
@@ -264,6 +316,7 @@ private:
         } else {
             goal_handle->abort(result);
         }
+        if (success && target_class == "stop_sign") valid_stop_sign_present = false;
         RCLCPP_INFO(get_logger(), "Goal finished: %s", message.c_str());
         goal_handle.reset();
     }
@@ -373,7 +426,9 @@ private:
     // parameters
     std::string odom_topic, cmd_vel_topic;
     bool valid_stop_sign_present{false};
-    double valid_stop_sign_stamp{0.0};
+    double valid_stop_sign_stamp{0.0}, valid_stop_sign_s{0.0};
+    double stop_event_timeout{20.0}, stop_event_tolerance{1.5};
+    double pedestrian_s{0.0}, pedestrian_distance_stamp{-1e9};
     bool have_lane{false}, pedestrian_present{true}, fault_latched{false};
     double lane_received{0.0}, clear_since{0.0}, detection_timeout{1.0}, clear_time{0.5};
     rclcpp::Subscription<vision_interfaces::msg::DetectionArray>::SharedPtr lane_sub;

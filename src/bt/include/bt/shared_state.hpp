@@ -14,7 +14,7 @@ class SharedState {
 public:
     SharedState(DecisionConfig cfg, double stale_timeout, std::function<double()> clock)
         : obstacles_(rules_for(cfg, false)), intersections_(rules_for(cfg, true)),
-          stale_(stale_timeout), clock_(std::move(clock)) {}
+          stale_(stale_timeout), require_stop_(cfg.require_stop_before_intersection), clock_(std::move(clock)) {}
 
     double now() const { return clock_(); }
 
@@ -89,6 +89,15 @@ public:
     void mark_handled(const Decision& d) {
         std::lock_guard<std::mutex> lock(m_);
         obstacles_.mark_handled(d, now());
+        if (require_stop_ && d.action == Action::STOP && d.cls == "stop_sign") {
+            // This anchor is the in-lane stop line carried by the sign track.
+            // Only successful stopping authorizes traversal; a raw cloud does not.
+            active_ = d;
+            active_.action = Action::INTERSECTION;
+            active_.cls = "stopline";
+            active_.obstacle_id = -1;
+            active_.needs_stop = false;
+        }
         if (obstacle_.action == d.action && obstacle_.cls == d.cls &&
             obstacle_.obstacle_id == d.obstacle_id && d.cls != "pedestrian")
             obstacle_ = Decision{};
@@ -124,7 +133,7 @@ private:
         if (fresh_obstacle && obstacle_.action == Action::STOP) return obstacle_;
         // Survives stop-line disappearance, a long stop, and pedestrian preemption.
         if (active_.action == Action::INTERSECTION) return active_;
-        if (t - intersection_time_ <= stale_ && intersection_.action == Action::INTERSECTION)
+        if (!require_stop_ && t - intersection_time_ <= stale_ && intersection_.action == Action::INTERSECTION)
             return intersection_;
         return fresh_obstacle ? obstacle_ : Decision{};
     }
@@ -133,6 +142,7 @@ private:
     Decider obstacles_, intersections_;
     Decision obstacle_, intersection_, active_;
     double stale_;
+    bool require_stop_;
     double obstacle_time_ = -1e9, intersection_time_ = -1e9, last_completed_ = -1e9;
     bool have_lane_ = false, pedestrian_in_lane_ = true;
     double lane_msg_ = 0.0, lane_clear_since_ = 0.0;

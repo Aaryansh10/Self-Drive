@@ -29,7 +29,7 @@ def main():
     process = subprocess.Popen([str(executable), '--ros-args',
                                 '--params-file', str(Path(__file__).resolve().parents[1] / 'config/stop_server.yaml'),
                                 '-p', 'use_sim_time:=false', '-p', 'goal_timeout:=0.8', '-p', 'pedestrian_clear_time:=0.2',
-                                '-p', 'detection_timeout:=0.3'])
+                                '-p', 'detection_timeout:=0.3', '-p', 'stop_event_timeout:=1.0'])
     occupied = True
     send_lane = True
     sign = None
@@ -112,8 +112,8 @@ def main():
         stamp_age = 0.0
         pump(0.15)
         send_lane = False
-        pump(0.4)
-        assert not goal('stop_sign').accepted, 'stale stream accepted'
+        pump(1.2)
+        assert not goal('stop_sign').accepted, 'expired stop event accepted'
         send_lane = True
         pump(0.15)
         commands.clear()
