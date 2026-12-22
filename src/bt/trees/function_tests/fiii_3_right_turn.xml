@@ -1,0 +1,10 @@
+<root BTCPP_format="4" main_tree_to_execute="fiii_3_right_turn">
+  <include path="common.xml"/>
+  <BehaviorTree ID="fiii_3_right_turn">
+    <Sequence>
+      <SubTree ID="RunTestStage" target="stop_sign" action="intersection" terminal="false" turn="right"/>
+      <SubTree ID="RunTestStage" target="barrel" action="stop" terminal="true" turn="straight"/>
+      <SubTree ID="FinishedTest"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

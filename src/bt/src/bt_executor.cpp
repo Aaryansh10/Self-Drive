@@ -10,6 +10,7 @@
 #include "behaviortree_ros2/ros_node_params.hpp"
 #include "fusion_interfaces/msg/tracked_obstacle_array.hpp"
 #include "bt/nodes.hpp"
+#include "bt/function_test_nodes.hpp"
 #include "vision_interfaces/msg/detection_array.hpp"
 #include "bt/shared_state.hpp"
 #include "bt/intersection_input.hpp"
@@ -131,7 +132,7 @@ int main(int argc, char **argv)
 				d.n_pts = static_cast<int>(it.hits);
 				d.valid = true; 
 				// Brake by forward clearance for both stop lines and pedestrians.
-				d.distance = (it.class_name == "stop_sign" || it.class_name == "pedestrian") ? it.position_base.x : it.range;
+				d.distance = (it.class_name == "stop_sign" || it.class_name == "pedestrian" || it.class_name == "barrel") ? it.position_base.x : it.range;
 				d.id = static_cast<int>(it.id);
 				
 				// Use position_odom so spatial memory stays fixed in world frame!
@@ -162,6 +163,8 @@ int main(int argc, char **argv)
 		enable_topic, rclcpp::QoS(1).reliable().transient_local());
 	lane_gate->publish(std_msgs::msg::Bool{});
 	BT::BehaviorTreeFactory factory;
+	factory.registerNodeType<bt::ConfigureTestStage>("ConfigureTestStage", state);
+	factory.registerNodeType<bt::TestStageComplete>("TestStageComplete", state);
 	factory.registerNodeType<bt::DecideAction>("DecideAction", state);
 	factory.registerNodeType<bt::StopRobot>("StopRobot", BT::RosNodeParams(node, stop_action), state, stop_min_retry);
 	factory.registerNodeType<bt::BeginIntersection>("BeginIntersection", state);

@@ -1,0 +1,7 @@
+<root BTCPP_format="4" main_tree_to_execute="fii_1_stop_sign_detection">
+  <include path="common.xml"/>
+  <!-- Stationary classification test. Vision GUI must display Stop Sign or Unknown for all three signs; no stop line is required. -->
+  <BehaviorTree ID="fii_1_stop_sign_detection">
+    <SubTree ID="ParkedStop"/>
+  </BehaviorTree>
+</root>

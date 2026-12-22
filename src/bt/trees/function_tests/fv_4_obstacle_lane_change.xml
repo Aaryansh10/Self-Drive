@@ -1,0 +1,10 @@
+<root BTCPP_format="4" main_tree_to_execute="fv_4_obstacle_lane_change">
+  <include path="common.xml"/>
+  <BehaviorTree ID="fv_4_obstacle_lane_change">
+    <Sequence>
+      <SubTree ID="RunTestStage" target="barrel" action="change" terminal="false" turn="straight"/>
+      <SubTree ID="RunTestStage" target="barrel" action="stop" terminal="true" turn="straight"/>
+      <SubTree ID="FinishedTest"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

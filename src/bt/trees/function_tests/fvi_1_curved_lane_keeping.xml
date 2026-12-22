@@ -1,0 +1,9 @@
+<root BTCPP_format="4" main_tree_to_execute="fvi_1_curved_lane_keeping">
+  <include path="common.xml"/>
+  <BehaviorTree ID="fvi_1_curved_lane_keeping">
+    <Sequence>
+      <SubTree ID="RunTestStage" target="barrel" action="stop" terminal="true" turn="straight"/>
+      <SubTree ID="FinishedTest"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

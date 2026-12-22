@@ -1,0 +1,47 @@
+<root BTCPP_format="4">
+  <!-- Every stage retains completed-obstacle memory. A failed action retries
+       without completing the stage or falling through to free driving. -->
+  <BehaviorTree ID="RunTestStage">
+    <Sequence>
+      <ConfigureTestStage target="{target}" action="{action}" terminal="{terminal}" turn="{turn}"/>
+      <ReactiveSequence>
+        <DecideAction decision="{decision}" obstacle_id="{obstacle_id}" distance="{stop_distance}"/>
+        <ReactiveFallback>
+          <TestStageComplete/>
+          <Sequence>
+            <ScriptCondition code="decision == 'stop'"/>
+            <EnableLaneFollowing/>
+            <RetryOnNextTick><StopRobot distance="{stop_distance}"/></RetryOnNextTick>
+            <TestStageComplete/>
+          </Sequence>
+          <Sequence>
+            <ScriptCondition code="decision == 'intersection'"/>
+            <BeginIntersection needs_stop="{needs_stop}"/>
+            <DisableLaneFollowing/>
+            <RetryOnNextTick><Intersection/></RetryOnNextTick>
+            <TestStageComplete/>
+          </Sequence>
+          <Sequence>
+            <ScriptCondition code="decision == 'change'"/>
+            <EnableLaneFollowing/>
+            <RetryOnNextTick><LaneChange obstacle_id="{obstacle_id}"/></RetryOnNextTick>
+            <TestStageComplete/>
+          </Sequence>
+          <LaneFollowing/>
+        </ReactiveFallback>
+      </ReactiveSequence>
+    </Sequence>
+  </BehaviorTree>
+  <BehaviorTree ID="FinishedTest">
+    <!-- Stop server already latched zero velocity. Never restart the sequence. -->
+    <KeepRunningUntilFailure><DisableLaneFollowing/></KeepRunningUntilFailure>
+  </BehaviorTree>
+  <BehaviorTree ID="ParkedStop">
+    <!-- Call only AFTER the parking controller reports the vehicle inside its box. -->
+    <Sequence>
+      <DisableLaneFollowing/>
+      <RetryOnNextTick><StopRobot target_class="hold" terminal_stop="true"/></RetryOnNextTick>
+      <SubTree ID="FinishedTest"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

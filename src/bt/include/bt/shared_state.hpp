@@ -16,6 +16,33 @@ public:
         : obstacles_(rules_for(cfg, false)), intersections_(rules_for(cfg, true)),
           stale_(stale_timeout), require_stop_(cfg.require_stop_before_intersection), clock_(std::move(clock)) {}
 
+    // Called once at the start of an XML function-test stage. Full-course rules
+    // remain unchanged unless a ConfigureTestStage node is explicitly ticked.
+    void configure_stage(const std::string& cls, Action action, bool terminal, uint8_t turn) {
+        std::lock_guard<std::mutex> lock(m_);
+        stage_class_ = cls;
+        stage_action_ = action;
+        stage_terminal_ = terminal;
+        stage_done_ = false;
+        std::map<std::string, ClassRule> rules{{"pedestrian", {Action::STOP, 6.0}}};
+        rules[cls] = {action == Action::INTERSECTION ? Action::STOP : action,
+                      6.0};
+        obstacles_.set_rules(rules);
+        intersections_.set_rules({}); // Sign stops alone authorize test intersections.
+        obstacle_ = intersection_ = active_ = Decision{};
+        turns_.assign(1, turn);
+    }
+
+    bool stage_complete() {
+        std::lock_guard<std::mutex> lock(m_);
+        return stage_done_;
+    }
+
+    bool terminal_stop(const Decision& d) {
+        std::lock_guard<std::mutex> lock(m_);
+        return stage_terminal_ && d.cls == stage_class_ && d.action == stage_action_;
+    }
+
     double now() const { return clock_(); }
 
     void on_detections(const std::vector<Detection>& dets) {
@@ -74,6 +101,7 @@ public:
 
     void complete_intersection(const Decision& sent) {
         std::lock_guard<std::mutex> lock(m_);
+        if (stage_action_ == Action::INTERSECTION) stage_done_ = true;
         intersections_.mark_handled(sent, now());
         last_completed_ = now();
         active_ = intersection_ = Decision{};
@@ -88,6 +116,7 @@ public:
     // a lane change / stop for this exact decision succeeded
     void mark_handled(const Decision& d) {
         std::lock_guard<std::mutex> lock(m_);
+        if (d.cls == stage_class_ && d.action == stage_action_) stage_done_ = true;
         obstacles_.mark_handled(d, now());
         if (require_stop_ && d.action == Action::STOP && d.cls == "stop_sign") {
             // This anchor is the in-lane stop line carried by the sign track.
@@ -140,6 +169,9 @@ private:
 
     std::mutex m_;
     Decider obstacles_, intersections_;
+    std::string stage_class_;
+    Action stage_action_ = Action::NONE;
+    bool stage_terminal_ = false, stage_done_ = false;
     Decision obstacle_, intersection_, active_;
     double stale_;
     bool require_stop_;

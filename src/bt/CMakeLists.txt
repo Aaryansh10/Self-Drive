@@ -63,6 +63,15 @@ if(BUILD_TESTING)
   target_link_libraries(test_intersection behaviortree_ros2::behaviortree_ros2)
   target_compile_definitions(test_intersection PRIVATE TEST_TREE="${CMAKE_CURRENT_SOURCE_DIR}/trees/main.xml")
   add_test(NAME test_intersection COMMAND test_intersection)
+  add_executable(test_function_tests test/test_function_tests.cpp)
+  target_include_directories(test_function_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ament_target_dependencies(test_function_tests rclcpp rclcpp_action std_msgs
+    lane_change_interfaces intersection_interfaces_cpp behaviortree_cpp behaviortree_ros2 stop_interfaces)
+  target_link_libraries(test_function_tests behaviortree_ros2::behaviortree_ros2)
+  target_compile_features(test_function_tests PRIVATE cxx_std_17)
+  target_compile_definitions(test_function_tests PRIVATE TEST_TREE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/trees/function_tests")
+  add_test(NAME test_function_tests COMMAND test_function_tests)
+
 
   
 endif()

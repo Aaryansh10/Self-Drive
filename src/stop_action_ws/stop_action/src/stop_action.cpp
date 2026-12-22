@@ -3,6 +3,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -46,7 +47,7 @@ public:
         drive_sub = create_subscription<geometry_msgs::msg::Twist>(
             get_parameter("drive_cmd_topic").as_string(), 10,
             [this](geometry_msgs::msg::Twist::ConstSharedPtr msg) {
-                if (!fault_latched && (!goal_handle || (state == State::MONITORING &&
+                if (!terminal_latched && !fault_latched && (!goal_handle || (state == State::MONITORING &&
                     have_odom && now().seconds() - odom_received <= odom_timeout))) cmd_pub->publish(*msg);
             });
         lane_sub = create_subscription<vision_interfaces::msg::DetectionArray>(
@@ -54,6 +55,7 @@ public:
             [this](vision_interfaces::msg::DetectionArray::ConstSharedPtr msg) {
                 const double t = now().seconds();
                 bool occupied = false;
+                double nearest_barrel = std::numeric_limits<double>::infinity();
                 const double sign_age = t - rclcpp::Time(msg->header.stamp).seconds();
                 for (const auto & d : msg->detections) {
                     if (sign_age >= -0.05 && sign_age <= detection_timeout &&
@@ -79,10 +81,22 @@ public:
                         if (goal_handle && target_class == "pedestrian" && have_distance)
                             obstacle_s = std::min(obstacle_s, anchor);
                     }
+                    if (sign_age >= -0.05 && sign_age <= detection_timeout &&
+                        d.class_name == "barrel" && d.is_in_lane && d.depth_valid &&
+                        std::isfinite(d.position.x) && d.position.x > 0.0) {
+                        nearest_barrel = std::min(nearest_barrel, d.position.x);
+                    }
                     // Invalid pedestrian depth is not evidence that the lane is clear.
                     if (d.class_name == "pedestrian" && (!d.depth_valid || d.is_in_lane)) occupied = true;
                 }
                 if (sign_age < -0.05 || sign_age > detection_timeout) return;
+                if (std::isfinite(nearest_barrel)) {
+                    barrel_stamp = t;
+                    barrel_s = odometer + nearest_barrel - sensor_offset -
+                        std::max(0.0, v_meas) * std::max(0.0, sign_age);
+                    if (goal_handle && target_class == "barrel" && have_distance)
+                        obstacle_s = std::min(obstacle_s, barrel_s);
+                }
                 if (occupied || !have_lane || t - lane_received > detection_timeout) clear_since = t;
                 pedestrian_present = occupied;
                 lane_received = t;
@@ -111,6 +125,7 @@ private:
         declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel");
         declare_parameter<std::string>("drive_cmd_topic", "/cmd_vel_drive");
         declare_parameter<std::string>("lane_detections_topic", "/detections_lane");
+        declare_parameter<bool>("allow_barrel_stops", false);
         declare_parameter<double>("detection_timeout", 1.0);
         declare_parameter<double>("stop_event_timeout", 20.0);
         declare_parameter<double>("stop_event_distance_tolerance", 1.5);
@@ -158,14 +173,15 @@ private:
         auto profile_names = get_parameter("profile_names").as_string_array();
         // Supported stop classes always have their own defaults, even when
         // launched directly or when profile_names is omitted from a YAML file.
-        for (const std::string name : {"pedestrian", "stop_sign"})
+        for (const std::string name : {"pedestrian", "stop_sign", "barrel"})
             if (std::find(profile_names.begin(), profile_names.end(), name) == profile_names.end())
                 profile_names.push_back(name);
         for (const auto & name : profile_names) {
             if (name.empty()) continue;
             const std::string prefix = "profiles." + name + ".";
-            const Profile defaults = name == "pedestrian" ? Profile{1.5, 2.1, 2.2} :
-                name == "stop_sign" ? Profile{0.05, 0.3, 2.2} : default_profile;
+            const Profile defaults = name == "pedestrian" ? Profile{1.524, 2.1336, 2.2} :
+                name == "stop_sign" ? Profile{0.05, 0.3, 2.2} :
+                name == "barrel" ? Profile{0.15, 0.9144, 2.2} : default_profile;
             declare_parameter<double>(prefix + "min_distance", defaults.min_distance);
             declare_parameter<double>(prefix + "max_distance", defaults.max_distance);
             declare_parameter<double>(prefix + "max_speed", default_profile.max_speed);
@@ -204,11 +220,22 @@ private:
 
     // ------------------------------------------------------------------ action callbacks
     rclcpp_action::GoalResponse handle_goal(const rclcpp_action::GoalUUID &, std::shared_ptr<const Stop::Goal> goal) {
-        if (goal_handle) {
+        if (goal_handle || terminal_latched) {
             RCLCPP_WARN(get_logger(), "Rejecting goal: another goal is active");
             return rclcpp_action::GoalResponse::REJECT;
         }
-        if (goal->target_class != "pedestrian" && goal->target_class != "stop_sign") {
+        if (goal->target_class == "barrel" &&
+            (!get_parameter("allow_barrel_stops").as_bool() || !goal->terminal_stop ||
+             !std::isfinite(goal->obstacle_distance) || goal->obstacle_distance <= 0.0F ||
+             now().seconds() - barrel_stamp > detection_timeout ||
+             std::abs(barrel_s - odometer - (goal->obstacle_distance - sensor_offset)) > stop_event_tolerance)) {
+            RCLCPP_WARN(get_logger(), "Rejecting barrel stop: test mode, terminal goal and matching live in-lane barrel required");
+            return rclcpp_action::GoalResponse::REJECT;
+        }
+        if (goal->target_class == "hold" && !goal->terminal_stop)
+            return rclcpp_action::GoalResponse::REJECT;
+        if (goal->target_class != "pedestrian" && goal->target_class != "stop_sign" &&
+            goal->target_class != "barrel" && goal->target_class != "hold") {
             RCLCPP_WARN(get_logger(), "Rejecting unsupported stop class: %s", goal->target_class.c_str());
             return rclcpp_action::GoalResponse::REJECT;
         }
@@ -237,7 +264,8 @@ private:
     void handle_accepted(const std::shared_ptr<GoalHandle> gh) {
         goal_handle = gh;
         const auto goal = gh->get_goal();
-        hold_time = goal->target_class == "pedestrian" ? 0.0 : 2.0;
+        terminal_stop = goal->terminal_stop;
+        hold_time = goal->target_class == "stop_sign" ? 2.0 : 0.0;
         fault_latched = false;
         target_class = goal->target_class;
 
@@ -251,7 +279,7 @@ private:
         }
         gap = target_gap(profile, target_fraction);
 
-        const double d0 = static_cast<double>(goal->obstacle_distance);
+        const double d0 = goal->target_class == "hold" ? 0.0 : static_cast<double>(goal->obstacle_distance);
         have_distance = std::isfinite(d0) && d0 > 0.0;
         if (have_distance) {
             obstacle_s = odometer + d0 - sensor_offset;
@@ -266,6 +294,10 @@ private:
             // tracking and action discovery. Keep the validated line's anchor;
             // do not place it d0 metres ahead of the robot a second time.
             obstacle_s = valid_stop_sign_s;
+            last_distance = obstacle_s - odometer;
+        }
+        if (target_class == "barrel" && have_distance) {
+            obstacle_s = barrel_s;
             last_distance = obstacle_s - odometer;
         }
         if (target_class == "pedestrian" && have_distance &&
@@ -333,7 +365,7 @@ private:
     // ------------------------------------------------------------------ control loop
     void control_loop() {
         if (!goal_handle) {
-            if (fault_latched) publish_cmd(0.0);
+            if (fault_latched || terminal_latched) publish_cmd(0.0);
             return;
         }
         const auto now_t = this->now();
@@ -406,7 +438,15 @@ private:
                 !pedestrian_present && t - clear_since >= clear_time;
             // Also protect a sign stop if a pedestrian enters during its two-second dwell.
             if (v >= v_stop) stopped_at = now_t;
-            if (v < v_stop && lane_clear && (now_t - stopped_at).seconds() >= hold_time) {
+            if (v < v_stop && terminal_stop && (now_t - stopped_at).seconds() >= hold_time) {
+                terminal_latched = true; // No drive passthrough or further goals until a new run.
+                const bool in_window = !have_distance ||
+                    (last_distance >= profile.min_distance && last_distance <= profile.max_distance);
+                finish(in_window, in_window ? "terminal stop: held until server restart" :
+                       "terminal stop outside required gap: held until server restart");
+                return;
+            }
+            if (v < v_stop && !terminal_stop && lane_clear && (now_t - stopped_at).seconds() >= hold_time) {
                 finish(true, "stopped");
                 return;
             }
@@ -425,6 +465,8 @@ private:
     // ------------------------------------------------------------------ members
     // parameters
     std::string odom_topic, cmd_vel_topic;
+    bool terminal_stop{false}, terminal_latched{false};
+    double barrel_stamp{-1e9}, barrel_s{0.0};
     bool valid_stop_sign_present{false};
     double valid_stop_sign_stamp{0.0}, valid_stop_sign_s{0.0};
     double stop_event_timeout{20.0}, stop_event_tolerance{1.5};

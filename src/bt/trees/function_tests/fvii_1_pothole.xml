@@ -1,0 +1,10 @@
+<root BTCPP_format="4" main_tree_to_execute="fvii_1_pothole">
+  <include path="common.xml"/>
+  <BehaviorTree ID="fvii_1_pothole">
+    <Sequence>
+      <SubTree ID="RunTestStage" target="pothole" action="change" terminal="false" turn="straight"/>
+      <SubTree ID="RunTestStage" target="barrel" action="stop" terminal="true" turn="straight"/>
+      <SubTree ID="FinishedTest"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

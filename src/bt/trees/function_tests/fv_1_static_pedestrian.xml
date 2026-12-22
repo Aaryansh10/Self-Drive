@@ -1,0 +1,9 @@
+<root BTCPP_format="4" main_tree_to_execute="fv_1_static_pedestrian">
+  <include path="common.xml"/>
+  <BehaviorTree ID="fv_1_static_pedestrian">
+    <Sequence>
+      <SubTree ID="RunTestStage" target="pedestrian" action="stop" terminal="true" turn="straight"/>
+      <SubTree ID="FinishedTest"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

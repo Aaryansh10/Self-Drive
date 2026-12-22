@@ -141,7 +141,7 @@ namespace bt
 					continue; // not close enough yet
 
 				if ((r.action == Action::CHANGE || r.action == Action::INTERSECTION ||
-				     (r.action == Action::STOP && d.cls == "stop_sign")) && handled(d, now))
+				     (r.action == Action::STOP && d.cls != "pedestrian")) && handled(d, now))
 					continue; // already dealt with
 
 				Cand &c = best[slot(r.action)];
@@ -182,6 +182,12 @@ namespace bt
 			}
 			return out;
 		}
+
+        // Stage transitions preserve handled obstacle identities, but not old decisions.
+        void set_rules(const std::map<std::string, ClassRule>& rules) {
+            cfg_.classes = rules;
+            for (int i = 0; i < 3; ++i) { hits_[i] = 0; hold_until_[i] = 0.0; }
+        }
 
 		void clear_stop_sign() { stop_sign_time_ = -1e9; }
 

@@ -40,6 +40,8 @@ class StopRobot : public BT::RosActionNode<stop_interfaces::action::Stop> {
 
   static BT::PortsList providedPorts() {
     return providedBasicPorts({
+        BT::InputPort<std::string>("target_class", "", "Only hold may override the decision"),
+        BT::InputPort<bool>("terminal_stop", false, "Latch zero velocity until server restart"),
         BT::InputPort<int>("obstacle_id", -1, "obstacle that triggered this stop"),
         BT::InputPort<double>("distance", 0.0, "Distance to stop target; intersection stops use the stop line")
     });
@@ -50,6 +52,15 @@ class StopRobot : public BT::RosActionNode<stop_interfaces::action::Stop> {
   // retry lockout. (A success never blocks the next, different obstacle.)
   bool setGoal(Goal& goal) override {
     if (state_->now() - last_fail_ < min_retry_) return false;
+    const auto explicit_class = getInput<std::string>("target_class");
+    if (explicit_class && explicit_class.value() == "hold") {
+      sent_ = Decision{};
+      goal.target_class = "hold";
+      goal.obstacle_distance = 0.0F;
+      goal.hold_time = 0.0F;
+      goal.terminal_stop = true;
+      return true;
+    }
     Decision d = state_->current();
     if (d.action != Action::STOP) {
       d = state_->active_intersection();  // intersection stop-line case
@@ -57,6 +68,8 @@ class StopRobot : public BT::RosActionNode<stop_interfaces::action::Stop> {
     }
     sent_ = d;  // remember exactly which obstacle this goal is for
 
+    const auto terminal = getInput<bool>("terminal_stop");
+    goal.terminal_stop = (terminal && terminal.value()) || state_->terminal_stop(d);
     goal.hold_time = d.cls == "pedestrian" ? 0.0F : 2.0F;
     goal.target_class = d.action == Action::INTERSECTION ? "stop_sign" : d.cls;
     goal.obstacle_distance = std::isfinite(d.distance) ? static_cast<float>(d.distance) : 0.0F;
@@ -64,9 +77,9 @@ class StopRobot : public BT::RosActionNode<stop_interfaces::action::Stop> {
   }
 
   BT::NodeStatus onResultReceived(const WrappedResult& wr) override {
-    if (wr.result && wr.result->success) {
+    if (wr.code == rclcpp_action::ResultCode::SUCCEEDED && wr.result && wr.result->success) {
       // handled only after the server confirmed success; an intersection stop must stay active for IntersectionTurn
-      if (sent_.action != Action::INTERSECTION) state_->mark_handled(sent_);
+      if (sent_.action == Action::STOP) state_->mark_handled(sent_);
       RCLCPP_INFO(logger(),
                   "stop done for obstacle %ld (%s): %s (final_dist=%.2f m, stop_dist=%.2f m, trig_speed=%.2f m/s)",
                   sent_.obstacle_id, sent_.cls.c_str(), wr.result->message.c_str(), wr.result->final_distance,
