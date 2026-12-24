@@ -1,0 +1,25 @@
+# Shared dimensions match mapping_cpp/config/nav2_params.yaml. Measure these on the real vehicle.
+/**:
+  ros__parameters:
+    world_frame: odom
+    base_frame: link_base
+    odom_topic: /odom
+    input_timeout: 0.75
+    front_extent: 0.50
+    rear_extent: 0.50
+    half_width: 0.48
+    lane_width: 3.70
+lane_change_test:
+  ros__parameters:
+    trigger_distance: 12.0
+    stop_gap: 0.65
+    braking_deceleration: 1.0
+    braking_latency: 0.25
+    confirm_observations: 3
+    run_timeout: 90.0
+    finish_search_timeout: 30.0
+lane_change_server:
+  ros__parameters:
+    minimum_transition_length: 5.0
+    maximum_curvature: 0.5
+    maneuver_timeout: 20.0

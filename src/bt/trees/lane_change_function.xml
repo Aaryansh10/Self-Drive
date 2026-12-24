@@ -1,0 +1,12 @@
+<root BTCPP_format="4" main_tree_to_execute="LaneChangeFunction">
+  <BehaviorTree ID="LaneChangeFunction">
+    <Sequence>
+      <TestStage name="WaitForStart"/>
+      <TestStage name="ApproachObstacle"/>
+      <TestStage name="ExecuteLaneChange"/>
+      <TestStage name="ApproachFinish"/>
+      <TestStage name="VerifyStopped"/>
+      <TestStage name="ReportAndHold"/>
+    </Sequence>
+  </BehaviorTree>
+</root>
