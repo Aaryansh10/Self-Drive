@@ -11,6 +11,7 @@
 // re-expressed in that fixed frame using TF at the path's own stamp, so it stops moving with the robot.
 // output_frame = "" -> pass-through (frame left as published by vision).
 #include <array>
+#include <chrono>
 #include "std_msgs/msg/bool.hpp"
 #include "mapping_cpp/parking_path_relay.hpp"
 #include <memory>
@@ -58,6 +59,14 @@ class LanePathMux : public rclcpp::Node {
           lane_enabled_ = msg->data;
           if (msg->data) parking_->release();
         });
+    override_sub_ = create_subscription<nav_msgs::msg::Path>("/lane_change/path", 1,
+      [this](nav_msgs::msg::Path::ConstSharedPtr m) {
+        if (override_active_ && lane_enabled_ && !parking_->held() && !m->poses.empty() &&
+            (now() - rclcpp::Time(m->header.stamp)).seconds() < 0.5) publish(*m);
+      });
+    override_active_sub_ = create_subscription<std_msgs::msg::Bool>("/lane_change/active",
+      rclcpp::QoS(1).reliable().transient_local(),
+      [this](std_msgs::msg::Bool::ConstSharedPtr m) { override_active_ = m->data; });
     const auto sensor_qos = rclcpp::SensorDataQoS();
     right_sub_ = create_subscription<nav_msgs::msg::Path>(
         right_topic, sensor_qos, [this](nav_msgs::msg::Path::ConstSharedPtr m) { on_path(kRight, m); });
@@ -76,7 +85,7 @@ class LanePathMux : public rclcpp::Node {
   void on_path(int lane, nav_msgs::msg::Path::ConstSharedPtr m) {
     if (m->poses.empty()) return;  // ignore empty paths
     latest_[lane - 1] = m;
-    if (lane == selected_) publish(*m);
+    if (lane == selected_ && !override_active_) publish(*m);
   }
 
   void on_lane(int lane) {
@@ -87,7 +96,7 @@ class LanePathMux : public rclcpp::Node {
     if (lane != selected_) RCLCPP_INFO(get_logger(), "selected lane: %s -> %s", lane_name(selected_), lane_name(lane));
     selected_ = lane;
     const auto& p = latest_[selected_ - 1];
-    if (p) publish(*p);
+    if (p && !override_active_) publish(*p);
     else RCLCPP_WARN(get_logger(), "no %s centreline received yet; will publish when it arrives", lane_name(selected_));
   }
 
@@ -129,6 +138,9 @@ class LanePathMux : public rclcpp::Node {
     pub_->publish(out);
   }
 
+  bool override_active_ = false;
+  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr override_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr override_active_sub_;
   bool lane_enabled_ = false;
   std::unique_ptr<mapping_cpp::ParkingPathRelay> parking_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr gate_sub_;
