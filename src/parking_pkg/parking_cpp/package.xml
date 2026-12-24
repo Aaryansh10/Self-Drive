@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>parking_cpp</name>
+  <version>0.2.0</version>
+  <description>Pull-in, pull-out and parallel parking servers (C++) with bounded forward path planners</description>
+  <maintainer email="team@example.com">MANAS</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_action</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>nav2_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>parking_interfaces</depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>parking_detection</exec_depend>
+  <exec_depend>bt</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

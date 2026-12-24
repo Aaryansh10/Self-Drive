@@ -1,0 +1,18 @@
+<!-- Parking FUNCTION TEST FIV.2 (pull-in): the robot starts stationary at Barrel 1.
+     No lane following, no lane change: /lane_follow/enable is never enabled, so the lane gate stays closed.
+     The judge's left/right choice is the 'direction' launch argument (pull_in_server target_side). -->
+<root BTCPP_format="4" main_tree_to_execute="ParkingFunction">
+  <BehaviorTree ID="ParkingFunction">
+    <Sequence>
+      <!-- judge pushes START; also lets the line map and slot tracker settle while the robot stands still -->
+      <Sleep msec="4000"/>
+      <!-- wait (without failing) until the server reports a reachable slot -->
+      <RetryUntilSuccessful num_attempts="-1">
+        <ParkingRequested/>
+      </RetryUntilSuccessful>
+      <ForceSuccess><PullIn/></ForceSuccess>
+      <!-- stay stopped inside the box until /parking/reset (a 3-attempt run resets between attempts) -->
+      <ParkingHold/>
+    </Sequence>
+  </BehaviorTree>
+</root>

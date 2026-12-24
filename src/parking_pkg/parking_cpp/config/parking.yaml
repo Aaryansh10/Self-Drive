@@ -1,0 +1,64 @@
+# Parameters for pull_in_server, pull_out_server and parallel_server (the wildcard applies to whichever runs).
+# Use decimal points for floating-point values (1.0, not 1).
+/**:
+  ros__parameters:
+    # robot footprint relative to link_base (match mapping_cpp/config/nav2_params.yaml)
+    robot_frame: link_base
+    robot_front: 0.50
+    robot_rear: 0.50
+    robot_half_width: 0.48
+    clearance: 0.15
+    robot_tilt_tolerance: 0.15
+
+    # topics
+    odom_topic: /odom
+    follow_action: /parking/follow_path
+    costmap_topic: /local_costmap/costmap
+    lane_map_topic: /lane_map/white
+    costmap_timeout: 1.0
+    tf_age_min: -0.5            # accepted age of the odom->link_base transform [s]
+    tf_age_max: 1.5
+
+    # slot selection (pull-in)
+    max_width: 4.0              # perpendicular slots are ~3.4 m wide
+    min_confidence: 0.5
+    slot_timeout: 2.0
+    allow_partial: true         # accept a slot whose back line is not seen yet
+    min_partial_depth: 2.5
+    partial_min_confidence: 0.30
+    slot_median_samples: 5.0
+    target_side: any            # left | right | any   (launch argument 'direction' overrides)
+
+    # path / control
+    minimum_turning_radius: 1.5
+    approach_corridor_width: 3.0
+    path_spacing: 0.03
+    heading_limit: 0.35         # tolerated backward lean of the start heading relative to the slot axis (cos >= -x)
+    xy_tolerance: 0.15
+    yaw_tolerance: 0.12
+    max_tracking_error: 0.35
+    stop_margin: 0.40           # pull-in: stop this far before the deepest allowed position
+
+    # hand-off / timeouts
+    require_lane_idle: false    # function tests run without lane following; set true in the full course
+    handoff_timeout: 10.0
+    stage_timeout: 90.0
+    stop_timeout: 15.0
+    stopped_speed: 0.03
+    stopped_yaw_rate: 0.03
+    stopped_duration: 0.5
+
+    # pull-out
+    pull_out_max_straight: 8.0
+    pull_out_exit_max: 4.0      # longest straight in the lane after the turn; stops earlier at an obstacle (Barrel 2)
+    pull_out_exit_margin: 0.25
+    final_xy_tolerance: 0.5
+    final_yaw_tolerance: 0.3
+    lane_threshold: 65.0
+
+    # parallel
+    parallel_min_width: 4.5     # slots at least this long (along the road) count as parallel boxes
+    parallel_max_width: 9.0
+    parallel_min_depth: 1.4
+    parallel_edge_margin: 0.15
+    parallel_offsets: [0.0, 0.3, 0.6, 0.9, 1.2]
