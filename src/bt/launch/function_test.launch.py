@@ -25,6 +25,7 @@ def launch_test(context):
              output='screen', parameters=[
                  os.path.join(get_package_share_directory('stop_action'), 'config', 'stop_server.yaml'),
                  profile, {'use_sim_time': sim,
+                           'align_heading_to_stop_line': test == 'intersection_lane_keeping',
                            'sensor_to_front_offset': ParameterValue(
                                LaunchConfiguration('sensor_to_front_offset'), value_type=float)}]),
         Node(package='intersection_cpp', executable='intersection_server', output='screen',

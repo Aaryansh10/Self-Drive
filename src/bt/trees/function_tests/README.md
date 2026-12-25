@@ -70,9 +70,11 @@ transverse line before turning, even if the sign is not detected. This test
 does not verify real-versus-fake sign recognition. The current vision pipeline
 does not populate the authenticity fields needed for general sign handling.
 These isolated trees do not add pedestrian preemption during the maneuver.
-For the straight FIII approach, the stop server holds the heading measured when
-the stop-line goal is accepted through braking; it does not follow a curved
-approach during that interval. Its configured stop-sign dwell is 1.5 seconds.
+For intersection lane keeping, the stop server steers toward the forward
+normal of the detected stop line during the approach. It refuses to start the
+crossing if the stopped heading differs by more than 0.15 radians or no line
+heading was available. The turn tests retain their previous approach-heading
+hold. The configured stop-sign dwell is 1.5 seconds.
 The stop-line profile targets a 0.40 m estimated bumper gap to compensate for
 observed braking lag; the reported final gap must still be at most 0.30 m.
 Navigation commands ramp up after the dwell to reduce the departure jerk.

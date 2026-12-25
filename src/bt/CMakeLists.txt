@@ -18,6 +18,7 @@ find_package(stop_interfaces REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(intersection_interfaces_cpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(vision_interfaces REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_sensor_msgs REQUIRED)
@@ -31,7 +32,7 @@ ament_target_dependencies(
   fusion_interfaces lane_change_interfaces
   stop_interfaces
   behaviortree_ros2 behaviortree_cpp
-  intersection_interfaces_cpp sensor_msgs vision_interfaces tf2_ros tf2_sensor_msgs tf2_geometry_msgs
+  intersection_interfaces_cpp sensor_msgs geometry_msgs vision_interfaces tf2_ros tf2_sensor_msgs tf2_geometry_msgs
 )
 target_link_libraries(bt_executor 
     behaviortree_ros2::behaviortree_ros2)

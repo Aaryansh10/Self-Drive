@@ -11,7 +11,7 @@ import time
 import rclpy
 from ament_index_python.packages import get_package_prefix
 from rclpy.action import ActionClient
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist, PoseStamped
 from nav_msgs.msg import Odometry
 from std_msgs.msg import Float32
 from vision_interfaces.msg import DetectionArray, Detection2D
@@ -24,6 +24,7 @@ def main():
     odom = node.create_publisher(Odometry, '/odom', 10)
     lane = node.create_publisher(DetectionArray, '/detections_lane', 10)
     drive = node.create_publisher(Twist, '/cmd_vel_drive', 10)
+    line_heading_pub = node.create_publisher(PoseStamped, '/function_test/stop_line_heading', 10)
     commands = []
     subscription = node.create_subscription(Twist, '/cmd_vel', lambda m: commands.append(m.linear.x), 10)
     steering = []
@@ -35,13 +36,15 @@ def main():
     executable = Path(get_package_prefix('stop_action')) / 'lib/stop_action/stop_action'
     process = subprocess.Popen([str(executable), '--ros-args',
                                 '--params-file', str(Path(__file__).resolve().parents[1] / 'config/stop_server.yaml'),
-                                '-p', 'use_sim_time:=false', '-p', 'goal_timeout:=0.8', '-p', 'pedestrian_clear_time:=0.2',
+                                '-p', 'use_sim_time:=false', '-p', 'goal_timeout:=3.0', '-p', 'pedestrian_clear_time:=0.2',
                                 '-p', 'detection_timeout:=0.3', '-p', 'straight_stop_approach:=true',
-                                '-p', 'stop_sign_hold_time:=1.5'])
+                                '-p', 'stop_sign_hold_time:=1.5', '-p', 'align_heading_to_stop_line:=true'])
     occupied = True
     send_lane = True
     lateral_speed = 0.0
     heading = 0.0
+    line_heading = 0.0
+    send_heading = True
     feedback = []
 
     def pump(duration):
@@ -52,6 +55,13 @@ def main():
             odometry.pose.pose.orientation.w = math.cos(heading / 2)
             odometry.twist.twist.linear.y = lateral_speed
             odom.publish(odometry)
+            if send_heading:
+                line = PoseStamped()
+                line.header.frame_id = 'odom'
+                line.header.stamp = node.get_clock().now().to_msg()
+                line.pose.orientation.z = math.sin(line_heading / 2)
+                line.pose.orientation.w = math.cos(line_heading / 2)
+                line_heading_pub.publish(line)
             msg = DetectionArray()
             if occupied:
                 d = Detection2D()
@@ -85,6 +95,19 @@ def main():
         pump(0.4)
         assert 0.5 in commands, 'navigation passthrough missing'
         assert any(v < -0.4 for v in steering), 'ordinary steering passthrough missing'
+        send_heading = False
+        pump(0.6)
+        gh = goal('stop_sign', 5.0)
+        assert gh.accepted
+        pump(0.15)
+        commands.clear()
+        pump(0.15)
+        assert commands and all(v == 0 for v in commands), 'missing stop-line heading allowed motion'
+        canceled = gh.cancel_goal_async()
+        pump(0.2)
+        assert canceled.done() and canceled.result().goals_canceling
+        send_heading = True
+        pump(0.2)
         gh = goal('stop_sign', 5.0)
         assert gh.accepted
         pump(0.2)  # drain commands published before the goal was accepted
@@ -92,6 +115,13 @@ def main():
         steering.clear()
         pump(0.15)
         assert steering and all(abs(v) < 0.01 for v in steering), 'straight approach allowed a right turn'
+        line_heading = 0.2
+        pump(0.3)
+        steering.clear()
+        pump(0.15)
+        assert any(v > 0.05 for v in steering), 'stop-line normal did not steer the approach left'
+        line_heading = 0.0
+        pump(0.4)
         heading = -0.2
         steering.clear()
         pump(0.15)
@@ -120,6 +150,16 @@ def main():
         send_lane = True
         pump(0.5)
         assert result.done() and result.result().result.success
+        line_heading = 0.3
+        pump(0.25)
+        gh = goal('stop_sign')
+        assert gh.accepted
+        result = gh.get_result_async()
+        pump(0.3)
+        assert result.done() and not result.result().result.success, \
+            'misaligned stop was allowed to proceed through the intersection'
+        line_heading = 0.0
+        pump(0.25)
         gh = goal('stop_sign')
         assert gh.accepted
         result = gh.get_result_async()

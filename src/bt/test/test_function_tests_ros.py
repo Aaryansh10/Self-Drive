@@ -51,7 +51,7 @@ def main():
     thread.start()
     allow_turn = threading.Event()
     cleanup = threading.Event()
-    turns, results, gates, commands = [], [], [], []
+    turns, results, gates, commands, line_headings = [], [], [], [], []
     abort_turn = False
 
     def execute_turn(handle):
@@ -75,6 +75,8 @@ def main():
         node.create_subscription(String, '/function_test/result', lambda m: results.append(m.data), latched),
         node.create_subscription(Bool, '/lane_follow/enable', lambda m: gates.append(m.data), latched),
         node.create_subscription(Twist, '/cmd_vel', lambda m: commands.append(m.linear.x), 10),
+        node.create_subscription(PoseStamped, '/function_test/stop_line_heading',
+                                 lambda m: line_headings.append(m), 10),
     ]
     line_pub = node.create_publisher(PointCloud2, '/pc_stopline', qos_profile_sensor_data)
     sign_pub = node.create_publisher(DetectionArray, '/detections_depth', qos_profile_sensor_data)
@@ -160,6 +162,7 @@ def main():
             turns.clear()
             results.clear()
             gates.clear()
+            line_headings.clear()
             allow_turn.clear()
             line_enabled = False
             sign_real = required and mode != 'missing_sign'
@@ -173,7 +176,9 @@ def main():
                 try:
                     for binary, base, extra in [
                         ('stop_action/lib/stop_action/stop_action',
-                         'src/stop_action_ws/stop_action/config/stop_server.yaml', []),
+                         'src/stop_action_ws/stop_action/config/stop_server.yaml',
+                         ['-p', 'align_heading_to_stop_line:=' +
+                          ('true' if test == 'intersection_lane_keeping' else 'false')]),
                         ('bt/lib/bt/bt_executor', 'src/bt/config/bt.yaml',
                          ['-p', 'tree_file:=' + str(ROOT / 'src/bt/trees/function_tests' / (test + '.xml')),
                           '-p', 'function_test_timeout_ms:=' + ('1500' if mode == 'timeout' else '120000')]),
@@ -192,6 +197,9 @@ def main():
                         assert not turns
                     if mode != 'timeout':
                         wait_for(lambda: len(turns) == 1)
+                        if test == 'intersection_lane_keeping':
+                            assert line_headings and line_headings[-1].header.frame_id == 'odom', \
+                                'executor did not publish the stop-line heading in odom'
                         assert turns == [direction], (test, turns)
                         wait_for(lambda: gates and not gates[-1])
                         if required:

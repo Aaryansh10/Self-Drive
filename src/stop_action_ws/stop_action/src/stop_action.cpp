@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "geometry_msgs/msg/twist.hpp"
+#include "geometry_msgs/msg/pose_stamped.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/float32.hpp"
@@ -52,6 +53,8 @@ public:
                 if (!fault_latched && !finish_latched && (!goal_handle || (state == State::MONITORING &&
                     have_odom && now().seconds() - odom_received <= odom_timeout))) {
                     auto cmd = *msg;
+                    if (goal_handle && target_class == "stop_sign" && align_heading_to_stop_line && !have_approach_heading)
+                        cmd = geometry_msgs::msg::Twist{};
                     if (heading_hold_active()) cmd.angular.z = heading_command(cmd.linear.x);
                     if (!goal_handle && release_ramp_active) {
                         const double t = now().seconds();
@@ -75,6 +78,28 @@ public:
                         have_approach_command = true;
                     }
                     cmd_pub->publish(cmd);
+                }
+            });
+        line_heading_sub = create_subscription<geometry_msgs::msg::PoseStamped>(
+            "/function_test/stop_line_heading", 10,
+            [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr msg) {
+                const auto & q = msg->pose.orientation;
+                const double norm = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w;
+                const double stamp = rclcpp::Time(msg->header.stamp).seconds();
+                const double age = now().seconds() - stamp;
+                if (!align_heading_to_stop_line || msg->header.frame_id != "odom" ||
+                    !std::isfinite(norm) || norm < 0.9 || norm > 1.1 || age < -0.05 || age > 0.5) return;
+                const double yaw = std::atan2(2.0*(q.w*q.z + q.x*q.y), 1.0-2.0*(q.y*q.y + q.z*q.z));
+                line_heading = yaw;
+                line_heading_stamp = stamp;
+                if (goal_handle && target_class == "stop_sign" && state == State::MONITORING) {
+                    if (!have_approach_heading) {
+                        approach_heading = yaw;
+                        have_approach_heading = true;
+                    } else {
+                        const double delta = std::remainder(yaw - approach_heading, 2.0 * 3.14159265358979323846);
+                        if (std::abs(delta) < 0.3) approach_heading += 0.2 * delta;
+                    }
                 }
             });
         intersection_path_sub = create_subscription<std_msgs::msg::Bool>(
@@ -135,6 +160,7 @@ private:
         declare_parameter<double>("goal_timeout", 30.0);
         declare_parameter<bool>("wait_for_intersection_path", false);
         declare_parameter<bool>("straight_stop_approach", false);
+        declare_parameter<bool>("align_heading_to_stop_line", false);
         declare_parameter<double>("stop_sign_hold_time", 2.0);
         declare_parameter<std::vector<std::string>>("profile_names", std::vector<std::string>{});
         declare_parameter<double>("default_profile.min_distance", 0.5);
@@ -155,6 +181,7 @@ private:
         goal_timeout = get_parameter("goal_timeout").as_double();
         wait_for_intersection_path = get_parameter("wait_for_intersection_path").as_bool();
         straight_stop_approach = get_parameter("straight_stop_approach").as_bool();
+        align_heading_to_stop_line = get_parameter("align_heading_to_stop_line").as_bool();
         stop_sign_hold_time = get_parameter("stop_sign_hold_time").as_double();
         detection_timeout = get_parameter("detection_timeout").as_double();
         odom_timeout = get_parameter("odom_timeout").as_double();
@@ -210,7 +237,7 @@ private:
         const auto & q = msg->pose.pose.orientation;
         yaw_meas = std::atan2(2.0 * (q.w * q.z + q.x * q.y),
                               1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-        if (goal_handle && straight_stop_approach && target_class == "stop_sign" && !have_approach_heading) {
+        if (goal_handle && straight_stop_approach && !align_heading_to_stop_line && target_class == "stop_sign" && !have_approach_heading) {
             approach_heading = yaw_meas;
             have_approach_heading = true;
         }
@@ -256,6 +283,12 @@ private:
         have_approach_heading = straight_stop_approach && target_class == "stop_sign" && have_odom &&
             now().seconds() - odom_received <= odom_timeout;
         if (have_approach_heading) approach_heading = yaw_meas;
+        if (align_heading_to_stop_line && target_class == "stop_sign") {
+            const double age = now().seconds() - line_heading_stamp;
+            have_approach_heading = age >= -0.05 && age <= 0.5;
+            if (have_approach_heading) approach_heading = line_heading;
+            else RCLCPP_WARN(get_logger(), "Waiting for a fresh stop-line heading before approaching");
+        }
         intersection_path_ready = false;
 
         const auto it = profiles.find(target_class);
@@ -413,6 +446,15 @@ private:
             publish_cmd(v_cmd);
 
             if (v < v_stop && v_cmd < v_stop) {
+                if (align_heading_to_stop_line && target_class == "stop_sign" &&
+                    (!have_approach_heading || std::abs(std::remainder(approach_heading - yaw_meas,
+                        2.0 * 3.14159265358979323846)) > 0.15)) {
+                    fault_latched = true;
+                    publish_cmd(0.0);
+                    RCLCPP_ERROR(get_logger(), "Stop-line heading unavailable or misaligned; cannot cross safely");
+                    finish(false, "stop-line heading unavailable or misaligned");
+                    return;
+                }
                 state = State::STOPPED;
                 stopped_at = now_t;
                 v_cmd = 0.0;
@@ -472,6 +514,7 @@ private:
     double lane_received{0.0}, clear_since{0.0}, detection_timeout{1.0}, clear_time{0.5};
     rclcpp::Subscription<vision_interfaces::msg::DetectionArray>::SharedPtr lane_sub;
     rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr drive_sub;
+    rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr line_heading_sub;
     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr intersection_path_sub;
     double control_rate_hz{20.0}, a_comfort{1.0}, a_max{2.5}, t_lat{0.15};
     double target_fraction{0.5}, v_stop{0.03}, sensor_offset{0.0}, goal_timeout{30.0};
@@ -484,6 +527,8 @@ private:
     double last_x{0.0}, last_y{0.0}, odometer{0.0}, v_meas{0.0}, w_meas{0.0};
     double yaw_meas{0.0}, approach_heading{0.0};
     bool straight_stop_approach{false}, have_approach_heading{false};
+    bool align_heading_to_stop_line{false};
+    double line_heading{0.0}, line_heading_stamp{-1e9};
     bool have_approach_command{false}, approach_command_moving{false};
     bool stopped_motion_reported{false};
     double stop_sign_hold_time{2.0};
