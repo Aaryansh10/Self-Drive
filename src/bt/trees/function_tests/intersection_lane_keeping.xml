@@ -1,0 +1,8 @@
+<root BTCPP_format="4" main_tree_to_execute="IntersectionLaneKeeping">
+  <include path="subtrees/maneuver_test.xml"/>
+  <!-- FIII.1, rulebook p. 31. Start at Barrel 1; finish at Barrel 2. -->
+  <BehaviorTree ID="IntersectionLaneKeeping">
+    <SubTree ID="ManeuverFunctionTest" turn="straight" require_stop="true"
+             timeout_ms="{function_test_timeout_ms}"/>
+  </BehaviorTree>
+</root>

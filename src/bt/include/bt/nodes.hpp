@@ -58,13 +58,13 @@ class StopRobot : public BT::RosActionNode<stop_interfaces::action::Stop> {
     sent_ = d;  // remember exactly which obstacle this goal is for
 
     goal.hold_time = d.cls == "pedestrian" ? 0.0F : 2.0F;
-    goal.target_class = d.cls;
+    goal.target_class = d.action == Action::INTERSECTION ? "stop_sign" : d.cls;
     goal.obstacle_distance = std::isfinite(d.distance) ? static_cast<float>(d.distance) : 0.0F;
     return true;
   }
 
   BT::NodeStatus onResultReceived(const WrappedResult& wr) override {
-    if (wr.result && wr.result->success) {
+    if (wr.code == rclcpp_action::ResultCode::SUCCEEDED && wr.result && wr.result->success) {
       // handled only after the server confirmed success; an intersection stop must stay active for IntersectionTurn
       if (sent_.action != Action::INTERSECTION) state_->mark_handled(sent_);
       RCLCPP_INFO(logger(),

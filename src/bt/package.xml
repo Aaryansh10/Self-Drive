@@ -24,8 +24,12 @@
   <depend>tf2_ros</depend>
   <depend>tf2_sensor_msgs</depend>
   <depend>tf2_geometry_msgs</depend>
+  <depend>geometry_msgs</depend>
   <depend>std_msgs</depend>
   <exec_depend>intersection_cpp</exec_depend>
+  <exec_depend>vision_cpp</exec_depend>
+  <exec_depend>lidar_perception_cpp</exec_depend>
+  <exec_depend>lidar_cam_fusion</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

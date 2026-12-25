@@ -28,8 +28,7 @@ def generate_launch_description():
         name='controller_server',
         remappings=[('cmd_vel', '/cmd_vel_nav')],
         output='screen',
-        remappings=[('cmd_vel', 'cmd_vel_nav')],
-        parameters=[nav2_params_file, {'use_sim_time': use_sim_time}]
+        parameters=[nav2_params_file, LaunchConfiguration('nav_profile'), {'use_sim_time': use_sim_time}]
     )
 
     lifecycle_manager_node = Node(
@@ -46,12 +45,13 @@ def generate_launch_description():
         name='velocity_smoother',
         remappings=[('cmd_vel', '/cmd_vel_nav'), ('cmd_vel_smoothed', '/cmd_vel_drive')],
         output='screen',
-        remappings=[('cmd_vel', 'cmd_vel_nav'), ('cmd_vel_smoothed', 'cmd_vel')],
-        parameters=[nav2_params_file, {'use_sim_time': use_sim_time}],
+        parameters=[nav2_params_file, LaunchConfiguration('nav_profile'), {'use_sim_time': use_sim_time}],
     )
 
     return LaunchDescription([
         declare_use_sim_time_cmd,
+        DeclareLaunchArgument('nav_profile', default_value=nav2_params_file,
+                              description='Optional parameter overlay for controller and smoother'),
         Node(package='mapping_cpp', executable='mapping_node', output='screen',
              parameters=[{'use_sim_time': use_sim_time}]),
         Node(package='mapping_cpp', executable='map_skeleton_node', output='screen',

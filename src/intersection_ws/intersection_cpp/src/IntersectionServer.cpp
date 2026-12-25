@@ -92,6 +92,7 @@ class IntersectionServer : public rclcpp::Node {
         std::string global_frame_;          // fixed frame the path is published/tracked in
         double control_rate_{20.0};
         double goal_tolerance_{0.5};        // [m] distance to the final pose that counts as success
+        double goal_yaw_tolerance_{0.35};   // [rad] final direction must also match the exit lane
         double max_path_deviation_{1.5};    // [m] abort if the robot strays further than this
         double timeout_{60.0};              // [s]
         double tf_timeout_{0.2};            // [s]
@@ -104,6 +105,7 @@ class IntersectionServer : public rclcpp::Node {
             global_frame_ = declare_parameter("global_frame", std::string("odom"));
             control_rate_ = declare_parameter("control_rate", 20.0);
             goal_tolerance_ = declare_parameter("goal_tolerance", 0.5);
+            goal_yaw_tolerance_ = declare_parameter("goal_yaw_tolerance", 0.35);
             costmap_topic_ = declare_parameter("costmap_topic", std::string("/lane_map/white"));
             max_path_deviation_ = declare_parameter("max_path_deviation", 1.5);
             timeout_ = declare_parameter("timeout", 60.0);
@@ -114,6 +116,8 @@ class IntersectionServer : public rclcpp::Node {
             intersection::Params p;   // defaults come from the planner header
             p.occupied_threshold = declare_parameter("planner.occupied_threshold", p.occupied_threshold);
             p.lane_center_ratio = declare_parameter("planner.lane_center_ratio", p.lane_center_ratio);
+            p.align_to_detected_lane_center = declare_parameter(
+                "planner.align_to_detected_lane_center", p.align_to_detected_lane_center);
             p.width_mismatch_tolerance = declare_parameter("planner.width_mismatch_tolerance", p.width_mismatch_tolerance);
             p.min_line_pts = declare_parameter("planner.min_line_pts", p.min_line_pts);
             p.ransac_iters = declare_parameter("planner.ransac_iters", p.ransac_iters);
@@ -229,9 +233,9 @@ class IntersectionServer : public rclcpp::Node {
                 return;
             }
             RCLCPP_INFO(get_logger(),
-                "Planned %zu poses | %s W=%.2f | s_end=%.2f visible=%d R=%.2f blocked=%.0f%% | %s",
+                "Planned %zu poses | %s W=%.2f | s_end=%.2f visible=%d R=%.2f lane_offset=%.2f blocked=%.0f%% | %s",
                 plan.path.size(), turn_name.c_str(), goal->road_width, plan.debug.dist_to_intersection,
-                static_cast<int>(plan.debug.intersection_visible), plan.debug.turn_radius,
+                static_cast<int>(plan.debug.intersection_visible), plan.debug.turn_radius, plan.debug.lane_center_offset,
                 100.0 * plan.debug.blocked_fraction, plan.message.c_str());
 
             if (abort_if_blocked_ && plan.debug.blocked_fraction > blocked_abort_fraction_) {
@@ -244,6 +248,11 @@ class IntersectionServer : public rclcpp::Node {
                 abort_with("Could not transform path to " + global_frame_);
                 return;
             }
+
+            const double initial_yaw_error = std::atan2(
+                std::sin(plan.path.front().yaw - robot_in_map.yaw),
+                std::cos(plan.path.front().yaw - robot_in_map.yaw));
+            RCLCPP_INFO(get_logger(), "Initial path heading relative to robot: %.3f rad", initial_yaw_error);
 
             // cumulative arc length -> progress estimate
             std::vector<double> cum(path.size(), 0.0);
@@ -299,7 +308,9 @@ class IntersectionServer : public rclcpp::Node {
                 goal_handle->publish_feedback(feedback);
 
                 const double to_goal = std::hypot(path.back().x - rp.x, path.back().y - rp.y);
-                if (to_goal < goal_tolerance_) {
+                const double yaw_error = std::abs(std::atan2(
+                    std::sin(path.back().yaw - rp.yaw), std::cos(path.back().yaw - rp.yaw)));
+                if (to_goal < goal_tolerance_ && yaw_error < goal_yaw_tolerance_) {
                     feedback->current_state = "Intersection completed";
                     feedback->progress = 1.0f;
                     goal_handle->publish_feedback(feedback);

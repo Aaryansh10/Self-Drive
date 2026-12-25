@@ -13,6 +13,7 @@
 #include "tf2_sensor_msgs/tf2_sensor_msgs.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "vision_interfaces/msg/detection_array.hpp"
+#include "geometry_msgs/msg/pose_stamped.hpp"
 
 namespace bt {
 // Validate a transverse stop-line cloud for every intersection decision.
@@ -36,6 +37,7 @@ public:
         max_gap_ = node->declare_parameter<double>("stop_line_max_gap", 0.35);
         sign_distance_tolerance_ = node->declare_parameter<double>("stop_line_sign_distance_tolerance", 1.5);
         const auto line_topic = node->declare_parameter<std::string>("stop_line_topic", "/pc_stopline");
+        line_heading_pub_ = node->create_publisher<geometry_msgs::msg::PoseStamped>("/function_test/stop_line_heading", 10);
         sign_class_ = node->declare_parameter<std::string>("stop_sign_class", "sign");
         const auto sign_topic = node->declare_parameter<std::string>("sign_detections_topic", "/detections_depth");
         signs_ = node->create_subscription<vision_interfaces::msg::DetectionArray>(
@@ -175,6 +177,19 @@ private:
                 line_points_ = line.points;
                 line_header_ = msg.header;
                 line_header_.frame_id = base_;
+                try {
+                    const auto transform = buffer_.lookupTransform(odom_, base_, rclcpp::Time(msg.header.stamp),
+                                                                   rclcpp::Duration::from_seconds(0.05));
+                    geometry_msgs::msg::PoseStamped local, world;
+                    local.header = line_header_;
+                    local.pose.orientation.z = std::sin(line.normal_heading / 2.0);
+                    local.pose.orientation.w = std::cos(line.normal_heading / 2.0);
+                    tf2::doTransform(local, world, transform);
+                    line_heading_pub_->publish(world);
+                } catch (const std::exception& ex) {
+                    RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
+                                         "Stop-line heading transform unavailable: %s", ex.what());
+                }
             }
         } catch (const std::exception& ex) {
             RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
@@ -198,5 +213,6 @@ private:
     double real_sign_stamp_ = -1e9, sign_input_stamp_ = -1e9;
     rclcpp::Subscription<vision_interfaces::msg::DetectionArray>::SharedPtr signs_;
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lines_;
+    rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr line_heading_pub_;
 };
 } // namespace bt
