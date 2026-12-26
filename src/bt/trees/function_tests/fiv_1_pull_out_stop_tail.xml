@@ -1,10 +1,22 @@
 <root BTCPP_format="4" main_tree_to_execute="fiv_1_pull_out_stop_tail">
   <include path="common.xml"/>
-  <!-- Integration tail: tick only after successful pull-out on the parking branch. -->
+  <!-- Parking integration tail: invoke only after the maneuver succeeds. -->
   <BehaviorTree ID="fiv_1_pull_out_stop_tail">
-    <Sequence>
-      <SubTree ID="RunTestStage" target="barrel" action="stop" terminal="true" turn="straight"/>
-      <SubTree ID="FinishedTest"/>
-    </Sequence>
+    <Fallback>
+      <Sequence>
+        <Timeout msec="{function_test_timeout_ms}">
+          <Sequence>
+              <SubTree ID="StopTestBarrelFinish"/>
+          </Sequence>
+        </Timeout>
+        <HoldFunctionTest result="completed"/>
+      </Sequence>
+      <Parallel success_count="-1" failure_count="1">
+        <HoldFunctionTest result="failed"/>
+        <RetryOnNextTick>
+          <FunctionTestStop target_class="finish_barrel" distance="0.0" max_gap="0.9144"/>
+        </RetryOnNextTick>
+      </Parallel>
+    </Fallback>
   </BehaviorTree>
 </root>

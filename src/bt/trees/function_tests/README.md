@@ -1,122 +1,110 @@
-# 2026 Self Drive function tests involving stops
+# IGVC maneuver entry trees
 
-These trees implement the stop-related sequences in Appendix B of `2026rules.pdf`
-(printed pages 29–43). They run independently; `trees/main.xml` remains the full-course
-entry point. Parking maneuver implementations live on a separate branch and must be
-merged before using the three parking integration tails below.
+Use `ros2 launch bt function_test.launch.py test:=NAME` with one of:
 
-| Rulebook test | XML | Sequence / endpoint |
-|---|---|---|
-| FII.1 Stop Sign Detection, p.29 | `fii_1_stop_sign_detection.xml` | Hold stationary while the perception GUI classifies three real/fake signs. No stop-line maneuver. |
-| FIII.1 Lane Keeping, p.30 | `fiii_1_lane_keeping.xml` | Stop at verified sign's line → straight intersection → terminal barrel stop. |
-| FIII.2 Left Turn, p.31 | `fiii_2_left_turn.xml` | Stop at verified sign's line → left intersection → terminal barrel stop. |
-| FIII.3 Right Turn, p.32 | `fiii_3_right_turn.xml` | Stop at verified sign's line → right intersection → terminal barrel stop. |
-| FIV.1 Pull Out, p.33 | `fiv_1_pull_out_stop_tail.xml` | **Integration tail only:** after successful pull-out, follow lane to terminal barrel stop. |
-| FIV.2 Pull In, p.34 | `fiv_2_pull_in_stop_tail.xml` | **Integration tail only:** after parking reports success inside the box, latch standstill. |
-| FIV.3 Parallel Parking, p.35 | `fiv_3_parallel_stop_tail.xml` | **Integration tail only:** after parking reports success inside the box, latch standstill. |
-| FV.1 Static Pedestrian, p.36 | `fv_1_static_pedestrian.xml` | Stop 5–7 ft before mannequin and remain stopped, even while it remains in lane. |
-| FV.2 Dynamic Pedestrian, p.37 | `fv_2_dynamic_pedestrian.xml` | Stop 5–7 ft before mannequin → wait for fresh, continuous lane clearance → continue → terminal barrel stop. |
-| FV.3 Pedestrian Lane Changing, p.38 | `fv_3_pedestrian_lane_change.xml` | Change lane around the designated stationary mannequin → terminal barrel stop. |
-| FV.4 Obstacle Lane Changing, p.39 | `fv_4_obstacle_lane_change.xml` | Change lane around first in-lane barrel → stop at a different endpoint barrel. |
-| FVI.1 Curved Lane Keeping, p.40 | `fvi_1_curved_lane_keeping.xml` | Follow selected curved lane → terminal barrel stop. |
-| FVI.2 Curved Lane Changing, pp.41–42 | `fvi_2_curved_lane_change.xml` | Change lane around first in-lane barrel on curve → terminal stop at next barrel. |
-| FVII.1 Pothole, p.43 | `fvii_1_pothole.xml` | Change lane around pothole → terminal barrel stop. |
+| Name | Self-Drive rule | Route | Stop-sign stop |
+|---|---|---|---|
+| `turn_left` | Q.3, p. 25 | Left | No |
+| `turn_right` | Q.4, p. 26 | Right | No |
+| `intersection_lane_keeping` | FIII.1, p. 31 | Straight | Yes |
+| `intersection_left_turn` | FIII.2, p. 32 | Left | Yes |
+| `intersection_right_turn` | FIII.3, p. 33 | Right | Yes |
 
-FI.1 and FI.2 are GUI detection tests, with no commanded stopping maneuver in their
-test scripts, so they are not duplicated here. Qualification tests in Appendix A
-are not Appendix B function tests.
+Rules refer to the supplied IGVC 2027 version 7 July 26 rulebook. Each entry
+shares `subtrees/maneuver_test.xml`: approach, optional sign stop, one maneuver,
+exit-lane following, finish-barrel stop and persistent hold. The maximum reported
+bumper gaps are 0.30 m at the white line and 0.9144 m at Barrel 2. The finish
+server holds zero after success until restarted. Failures stop the test; they
+never retry the maneuver or fall through to driving.
 
-## Run one independent test
-
-Rebuild **all users of Stop.action** because its goal now includes `terminal_stop`:
+Build the relevant packages, then source the workspace. Start the simulator and
+robot first, followed by perception, lane and navigation, in separate terminals.
+The test launch alone starts only the BT, stop and intersection servers; it
+cannot move the vehicle without the remaining stack. First start perception:
 
 ```bash
-colcon build --packages-select stop_interfaces stop_action bt
-source install/setup.bash
-ros2 launch bt function_test.launch.py test:=fv_2_dynamic_pedestrian use_sim_time:=true
+ros2 launch bt function_test_perception.launch.py
 ```
 
-The launch starts the BT, stop server and existing intersection server. Run the
-vision/depth/lane perception, obstacle tracking, odometry, lane system, path bridge,
-Nav2, and (where needed) lane-change server separately. Do not also run `bt.launch.py`
-or another stop server. The stop server must remain the sole `/cmd_vel` publisher;
-path following sends `/cmd_vel_drive`. Start the launch only when the judge authorizes
-the run; there is no start-button interface in this package.
-
-The existing intersection action interface is reused. The intersection branch can
-replace its implementation without changing these sequences. The two lanes and four
-curve variants use the lane system's selected initial lane and perceived centerlines;
-they do not need duplicate XMLs.
-
-`test` is a required launch argument and accepts only the eleven standalone trees.
-Parking tails are intentionally excluded: they do not perform parking, determine
-whether the robot is in a box, or select the judge's parking direction. On the parking
-branch, include the relevant XML and call its named BehaviorTree **after** the parking
-action successfully completes. For FIV.1, enable barrel stops on the stop server. For
-FIV.2/FIV.3, the parking controller must stop issuing motion before handing over.
-
-FII.1 holds the robot stationary; the perception GUI must independently display the
-extracted sign and `Stop Sign` / `Unknown` for all three judge-selected signs. The BT
-does not implement the GUI or automatically score classifications.
-
-## Stop and stage semantics
-
-- Pedestrian gap: 1.524–2.1336 m (5–7 ft), target 1.8288 m.
-- Stop-line gap: 0.05–0.30 m, target 0.175 m, existing two-second dwell before traversal.
-- Barrel gap: 0.15–0.9144 m (positive clearance, at most 3 ft), target 0.5322 m.
-- Gaps are from the front bumper. Calibrate `sensor_to_front_offset` and confirm
-  perception reports distance to the relevant surface. Stop signs carry their
-  associated stop-line distance, not distance to the signpost.
-- `ConfigureTestStage` sets stage-specific rules once. Stop stages acquire their
-  targets inside 6 m; approach/braking remains the stop server's responsibility.
-  Lane-change stages also dispatch inside 6 m so the controller has room to complete
-  the transition in the rulebook's 13–10 ft window (3.9624–3.048 m). That completion
-  window must be validated/tuned in the lane-change implementation, which currently
-  ignores the goal's distance/speed fields.
-- A stage advances only after its target action reports success. Unrelated pedestrian
-  stops do not advance it. Failed actions retry on later ticks. Accepted stops persist
-  through brief perception loss. Lane-change and intersection success are supplied
-  by their respective action servers, not inferred from disappearance of an obstacle.
-- Handled obstacle IDs/spatial memory survive stage changes, so the barrel just
-  bypassed cannot immediately become the finish target. Starting markers behind the
-  vehicle and barrels outside the lane are not intended finish targets. Barrel goals
-  additionally require a fresh matching in-lane depth observation.
-- FV.3 explicitly treats the designated stationary mannequin as a lane-change
-  target, as its script requires. Other stages retain pedestrian-stop priority.
-  Use this tree only for that controlled static-mannequin setup.
-- FV.2's setup calls the endpoint **Barrel 3**, but script step 10 says **Barrel 2**.
-  This implementation follows the setup: the occluding barrel is in the adjacent
-  lane; the finish is the next in-lane barrel after pedestrian clearance.
-- Terminal stops report success only if standstill is within the configured gap;
-  an out-of-window terminal stop reports failure and still holds zero. Static
-  pedestrian completion does not wait for mannequin removal. A `hold` goal brakes
-  immediately without claiming any measured obstacle/parking distance.
-- After a terminal stop, the server rejects further goals and suppresses drive
-  passthrough until it is restarted for a new run. `FinishedTest` disables lane
-  following and stays RUNNING, preventing the executor from restarting a completed
-  sequence. Restart the function-test launch between attempts.
-- `allow_barrel_stops` defaults to false and is enabled only by the function-test
-  launch. Full-course class rules still treat barrels as lane-change obstacles.
-
-These are execution trees, not an automatic competition scoring system. Set and
-validate cruising speed in the path-following controller: FV.1 and FVII.1 require
-4–5 mph (1.788–2.235 m/s); FV.2–FV.4 and FVI.1–FVI.2 require 3–5 mph
-(1.341–2.235 m/s). Controller speed, lane containment, maneuver completion distances,
-GUI correctness and physical braking accuracy still need simulation/course validation.
-The configured stop profile maximum of 2.2 m/s is a diagnostic bound, not a cruise
-speed controller.
-
-## Regression checks
+This runs vision, lidar processing, depth fusion, lane filtering and obstacle
+tracking. Set the model path and camera parameters in `vision_cpp/config/vision.yaml`
+(or pass `vision_config:=/absolute/path/to/vision.yaml`). Check that the vision
+process stays running and publishes `/pc_whitelane`, `/pc_yellowlane` and
+`/pc_stopline`. Then apply the speed profile when starting navigation:
 
 ```bash
-ctest --test-dir build/bt -R '^(test_function_tests|test_intersection|test_decision|stop_line_geometry)$' --output-on-failure
-python3 src/stop_action_ws/stop_action/test/check_stop_server.py
-python3 src/stop_action_ws/stop_action/test/check_terminal_stop.py
+ros2 launch mapping_cpp mapping.launch.py \
+  nav_profile:="$(ros2 pkg prefix --share bt)/config/function_tests/maneuver.yaml"
+ros2 launch lane_change lane_system.launch.py
+ros2 run mapping_cpp path_bridge --ros-args -p use_sim_time:=true
 ```
 
-The C++ checks parse every XML using BehaviorTree.CPP and exercise stage order,
-turn direction, terminal goal fields, action failure/retry, perception dropout,
-pedestrian preemption, and retaining handled barrel memory. The live ROS checks
-exercise default barrel rejection, endpoint validation, static-pedestrian completion,
-and actuator hold after terminal success or out-of-window failure. They do not
-replace a moving-vehicle stopping-distance test.
+In a separate terminal, at the judge's start signal:
+
+```bash
+ros2 launch bt function_test.launch.py test:=intersection_left_turn
+ros2 topic echo /function_test/result --qos-durability transient_local
+```
+
+The test launch owns the BT, stop and intersection servers. Do not combine it
+with `bt.launch.py` or `steve_description/stack.launch.py`. The latter still
+bypasses the stop command chain. Use the modular launch, with the stop server
+as the sole `/cmd_vel` publisher and navigation entering `/cmd_vel_drive`.
+
+Configure `use_sim_time`, `road_width`, `sensor_to_front_offset` and `timeout_ms`
+for the fixture. Defaults are `true`, 7.4 m, 0.5 m and 120000 ms. The 0.5 m
+offset matches the simulated navigation footprint's front edge relative to
+`link_base`; measure it for another vehicle. Road width and distance estimates
+must also be calibrated. The entry fixes the turn, regardless of the full-course
+route queue.
+
+`completed` reports action completion, not competition acceptance. `failed`
+reports entry into the failure branch, before braking necessarily finishes.
+Observe physical speed, lane boundaries, turn/exit lane, standstill and bumper
+gaps independently. The navigation target and smoother limit use the original
+1 m/s settings. This is below the speeds listed in the rulebook; controller
+regulation can reduce actual speed further.
+
+FIII uses the known stop-sign test fixture and always stops at a confirmed
+transverse line before turning, even if the sign is not detected. This test
+does not verify real-versus-fake sign recognition. The current vision pipeline
+does not populate the authenticity fields needed for general sign handling.
+These isolated trees do not add pedestrian preemption during the maneuver.
+For intersection lane keeping, the stop server steers toward the forward
+normal of the detected stop line during the approach. It refuses to start the
+crossing if the stopped heading differs by more than 0.15 radians or no line
+heading was available. The turn tests retain their previous approach-heading
+hold. The configured stop-sign dwell is 1.5 seconds.
+The stop-line profile targets a 0.40 m estimated bumper gap to compensate for
+observed braking lag; the reported final gap must still be at most 0.30 m.
+Navigation commands ramp up after the dwell to reduce the departure jerk.
+During the stop-line approach, the path bridge extends the end of a valid lane
+path by up to 1 m along its observed tangent to avoid stopping at a short path
+endpoint. Nav2 continues collision checking; this assumes a straight approach.
+The stop server holds the vehicle during intersection planning; it releases
+only after Nav2 accepts the maneuver path and its dwell and clearance conditions
+are satisfied. The test profile starts the path from the robot's stopped pose
+and heading instead of first steering toward an inferred lane center. The maneuver
+is rejected if more than 20% of the path is near
+occupied lane-map cells. This map contains painted lines, so an unsafe-path
+rejection requires inspecting the map and planned geometry; it is not a proof
+of a physical collision. An obstacle detected during the maneuver causes the
+test to stop rather than continue into it. The finish stage also monitors
+filtered `/obstacle_cloud`: three nearby returns in the forward corridor,
+confirmed over two clouds, can trigger a stop before a barrel is tracked.
+Detection remains dependent on LiDAR coverage, TF, timing, and calibration;
+it cannot guarantee detection of every obstacle.
+
+The finish-stop profile targets 0.825 m from the tracked barrel (before
+tracking/braking error), within the rulebook's 0.9144 m limit. Measure the
+actual bumper clearance; tracked position and odometry estimates can be biased.
+
+The repository's remaining perception/frame/path integration limitations still
+apply. Restart fixture-owned state, including the stop server, for another run.
+
+Validation: `test_function_tests` loads all five XML files with action stubs;
+`src/bt/test/test_function_tests_ros.py` exercises the real executor and stop
+server with synthetic inputs and a mock intersection server on an isolated ROS
+domain. The existing `test_decision` suite has three pre-existing failures.
+For the full local setup and observer checklist, see
+[IGVC_MANEUVER_FUNCTION_TESTS.md](../../../../docs/IGVC_MANEUVER_FUNCTION_TESTS.md).

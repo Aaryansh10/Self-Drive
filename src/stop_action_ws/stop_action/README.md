@@ -43,25 +43,15 @@ using odometry during approach; pedestrian motion is not tracked by the braking
 model. Fresh odometry is required to finish a stop. `hold_time` remains in the
 wire interface for compatibility, but server policy determines the actual hold.
 
-The classifier's `Stop_Sign` or `stop_sign` label is authoritative. `Unknown`,
-`unknown`, and generic `sign` never request stopping, even if legacy OCR fields
-are set. Fusion canonicalizes confirmed labels to `stop_sign` and derives
-`is_stop_sign`/`sign_real_prob` for compatibility; consumers do not gate on them.
-
-The stop server accepts a `stop_sign` goal only when the latest
-`/detections_lane` array contains a classified STOP sign with `is_in_lane=true`,
-valid stop-line depth, and a positive finite distance. Both the observation stamp and stream must be fresh within
-`detection_timeout`. Fake, unconfirmed, missing, and stale signs cannot initiate
-stopping. Once accepted, a stop completes even if the sign leaves view.
-The existing stop-line cloud must represent the relevant line; this does not
-introduce a new sign-to-line association algorithm.
-Obstacle memory publishes this line as a `stop_sign` entry in `/tracked_obstacles`
-after confirmation, with its actual line position and the reference planar `range`.
-Unknown/fake signs cannot seed tracks; classified STOP signs require an in-lane line.
-The BT's `stop_sign` rule sends the tracked line's `position_base.x` to the server,
-then remembers the completed track ID to avoid repeated stops. The default
-intersection rule does not request another stop for the same sign.
-
+The current model's `sign` class denotes STOP signs. Fusion normalizes it to
+`stop_sign`, uses the existing fresh `/pc_stopline` estimate, and preserves the
+actual line point for obstacle memory; the BT uses its forward distance
+(rather than projecting the distance along
+the roadside sign's image ray). Obstacle memory now retains these detections.
+A sign without a valid fresh line estimate does not yet produce a stop target.
+There is no new sign-to-line association algorithm: the existing stop-line cloud
+must represent the relevant line. If the model is changed to classify generic
+traffic signs, its stop-sign classification must replace this class mapping.
 The sign and its line form one stop event with one `stop_sign` goal and one
 handled-memory entry. The line supplies geometry only; it is not a separate
 BT class, action target, or braking profile.
@@ -74,7 +64,7 @@ BehaviorTree.CPP v4 (`behaviortree_cpp`) and `behaviortree_ros2`; Humble's
 `behaviortree_cpp_v3` is not a substitute.
 
 ```
-colcon build --packages-select stop_interfaces vision_interfaces vision_cpp stop_action bt lidar_cam_fusion mapping_cpp
+colcon build --packages-select stop_interfaces stop_action bt lidar_cam_fusion mapping_cpp
 source install/setup.bash
 ```
 
@@ -96,7 +86,6 @@ python3 src/stop_action_ws/stop_action/test/check_stop_server.py
 ```
 
 It checks command override, rejected classes, indefinite pedestrian occupancy,
-stale perception, release on clearance, fake/unverified/stale sign rejection,
-two-second verified stop-sign dwell, and cancel.
+stale perception, release on clearance, two-second stop-sign dwell, and cancel.
 Simulator testing is still needed to tune braking profiles against actual vehicle
 dynamics and confirm upstream lane/sign classification.

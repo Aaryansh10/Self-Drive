@@ -35,7 +35,7 @@ class Fusion : public rclcpp::Node {
         //parameters
         auto flat = declare_parameter<std::vector<std::string>>("ipm_classes", std::vector<std::string>{"pothole", "tyre"});
         ipm_classes.insert(flat.begin(), flat.end());
-        stop_sign_class      = this->declare_parameter<std::string>("stop_sign_class", "stop_sign");
+        stop_sign_class      = this->declare_parameter<std::string>("stop_sign_class", "sign");
         stop_line_max_age    = this->declare_parameter<double>("stop_line_max_age", 0.5); 
         stop_line_min_points = this->declare_parameter<int>("stop_line_min_points", 5);
         stop_line_percentile = this->declare_parameter<double>("stop_line_percentile", 0.1); 
@@ -207,13 +207,10 @@ std::string camera_frame;
         
         auto result = b;
       
-        // Supply line geometry for sign candidates without changing the OCR verdict.
-        if(b.class_name == stop_sign_class || b.class_name == "stop_sign" || b.class_name == "Stop_Sign" ||
-           b.class_name == "unknown" || b.class_name == "Unknown") {
-            // The classifier's label is authoritative; legacy OCR fields are derived.
-            result.is_stop_sign = b.class_name == "stop_sign" || b.class_name == "Stop_Sign";
-            result.sign_real_prob = result.is_stop_sign ? 1.0F : 0.0F;
-            result.class_name = result.is_stop_sign ? "stop_sign" : b.class_name;
+        // This model's "sign" class represents STOP signs; it does not set is_stop_sign.
+        if(b.is_stop_sign || b.class_name == "sign" || b.class_name == "stop_sign") {
+            result.is_stop_sign = true;
+            result.class_name = "stop_sign";
 
             result.n_pts = stop_line_n;
             result.depth_valid = false;  

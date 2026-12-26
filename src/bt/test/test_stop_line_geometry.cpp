@@ -16,7 +16,13 @@ int main() {
   check(line.valid && line.points >= 20 && std::abs(line.distance - 3.) < .1, "valid horizontal line");
   std::vector<StopLinePoint> diagonal;
   for (int i = -10; i <= 10; ++i) diagonal.push_back({3. + .4 * i/10., .1 * i});
-  check(detect(diagonal).valid, "moderate perspective angle accepted");
+  auto angled = detect(diagonal);
+  check(angled.valid && std::abs(angled.normal_heading + std::atan(.4)) < .03,
+        "angled line normal points perpendicular to the line");
+  for (auto& p : diagonal) p.x = 6.0 - p.x;
+  angled = detect(diagonal);
+  check(angled.valid && std::abs(angled.normal_heading - std::atan(.4)) < .03,
+        "line normal reverses with line slope");
   std::vector<StopLinePoint> longitudinal;
   for (int i = 0; i < 60; ++i) longitudinal.push_back({1. + .1*i, .02*std::sin(i)});
   check(!detect(longitudinal).valid, "longitudinal points rejected");

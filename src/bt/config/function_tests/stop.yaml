@@ -1,0 +1,22 @@
+# Stop-only tests use the main navigation speed and curved-path steering.
+# Do not inherit the intersection fixture's straight-heading/path-readiness hold.
+bt:
+  ros__parameters:
+    class_name: [pedestrian]
+    classes:
+      pedestrian: {action: stop, trigger_distance: 6.0}
+    function_test_timeout_ms: 120000
+stop_action_server:
+  ros__parameters:
+    wait_for_intersection_path: false
+    straight_stop_approach: false
+    align_heading_to_stop_line: false
+    profiles:
+      pedestrian:
+        min_distance: 1.524
+        max_distance: 2.1336
+        max_speed: 2.2352
+      finish_barrel:
+        min_distance: 0.75
+        max_distance: 0.90
+        max_speed: 2.2352

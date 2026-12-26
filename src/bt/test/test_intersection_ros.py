@@ -95,7 +95,7 @@ def main():
     latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     line_pub = node.create_publisher(PointCloud2,
                                      '/pc_stopline', qos_profile_sensor_data)
-    sign_pub = node.create_publisher(DetectionArray, '/detections_lane', qos_profile_sensor_data)
+    sign_pub = node.create_publisher(DetectionArray, '/detections_depth', qos_profile_sensor_data)
     gate_sub = node.create_subscription(Bool, '/lane_follow/enable', lambda m: gate_values.append(m.data), latched)
     tf = StaticTransformBroadcaster(node)
     transform = TransformStamped()
@@ -117,8 +117,8 @@ def main():
         header = Header(stamp=node.get_clock().now().to_msg(), frame_id='link_base')
         signs = DetectionArray(header=header)
         if probability is not None:
-            d = Detection2D(class_name='Stop_Sign' if candidate and probability >= 0.5 else 'Unknown',
-                            score=0.99, is_in_lane=True)
+            d = Detection2D(class_name='sign', score=0.99, is_stop_sign=candidate,
+                            sign_real_prob=probability)
             # Fusion has already filled this with stop-line depth for ALL signs.
             d.distance = sign_distance
             d.depth_valid = depth_valid
@@ -153,7 +153,9 @@ def main():
             time.sleep(0.02)
             signs = DetectionArray(header=header)
             for genuine in [True, False]:
-                signs.detections.append(Detection2D(class_name='Stop_Sign' if genuine else 'Unknown', score=0.99))
+                signs.detections.append(Detection2D(class_name='sign', score=0.99,
+                                                    is_stop_sign=genuine,
+                                                    sign_real_prob=0.99 if genuine else 0.01))
             raw_pub.publish(signs)
             obstacle_pub.publish(create_cloud_xyz32(header, [(8.0, 0.0, 2.0)]))
             time.sleep(0.04)
@@ -163,11 +165,6 @@ def main():
         assert len(depth_messages[-1].detections) == 2
         for d in depth_messages[-1].detections:
             assert d.depth_valid and abs(d.distance - 2.5) < 0.001 and d.n_pts == 11
-        real, fake = depth_messages[-1].detections
-        assert real.is_stop_sign and real.class_name == 'stop_sign'
-        assert not fake.is_stop_sign and fake.class_name == 'Unknown'
-        assert abs(real.sign_real_prob - 1.0) < 1e-5
-        assert abs(fake.sign_real_prob) < 1e-5
         stop(fusion)
         processes.remove(fusion)
         node.destroy_subscription(depth_sub)

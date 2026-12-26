@@ -43,6 +43,11 @@ int main(int argc, char **argv)
 	const auto lane_change_action = node->declare_parameter<std::string>("lane_change_action", "lane_change");
 	const auto stop_action = node->declare_parameter<std::string>("stop_action", "stop");
 	const double tick_rate = node->declare_parameter<double>("tick_rate", 20.0);
+	const int function_test_timeout = node->declare_parameter<int>("function_test_timeout_ms", 120000);
+	if (function_test_timeout <= 0) {
+		RCLCPP_FATAL(log, "function_test_timeout_ms must be positive");
+		return 1;
+	}
 	const double stale = node->declare_parameter<double>("stale_timeout", 1.0);
 	const double min_retry = node->declare_parameter<double>("lane_change_min_retry", 2.0);
 	const double stop_min_retry = node->declare_parameter<double>("stop_min_retry", 2.0);
@@ -61,7 +66,6 @@ int main(int argc, char **argv)
 	cfg.min_points = node->declare_parameter<int>("min_points", cfg.min_points);
 	cfg.min_distance = node->declare_parameter<double>("min_distance", cfg.min_distance);
 	cfg.confirm_change = node->declare_parameter<int>("confirm_change", cfg.confirm_change);
-	cfg.require_stop_before_intersection = node->declare_parameter<bool>("require_stop_before_intersection", true);
 	cfg.confirm_stop = node->declare_parameter<int>("confirm_stop", cfg.confirm_stop);
 	cfg.hold_time = node->declare_parameter<double>("hold_time", cfg.hold_time);
 	cfg.handled_ttl = node->declare_parameter<double>("handled_ttl", cfg.handled_ttl);
@@ -131,8 +135,7 @@ int main(int argc, char **argv)
 				d.score = 1.0; 
 				d.n_pts = static_cast<int>(it.hits);
 				d.valid = true; 
-				// Brake by forward clearance for both stop lines and pedestrians.
-				d.distance = (it.class_name == "stop_sign" || it.class_name == "pedestrian" || it.class_name == "barrel") ? it.position_base.x : it.range;
+				d.distance = it.range;
 				d.id = static_cast<int>(it.id);
 				
 				// Use position_odom so spatial memory stays fixed in world frame!
@@ -163,23 +166,30 @@ int main(int argc, char **argv)
 		enable_topic, rclcpp::QoS(1).reliable().transient_local());
 	lane_gate->publish(std_msgs::msg::Bool{});
 	BT::BehaviorTreeFactory factory;
-	factory.registerNodeType<bt::ConfigureTestStage>("ConfigureTestStage", state);
-	factory.registerNodeType<bt::TestStageComplete>("TestStageComplete", state);
 	factory.registerNodeType<bt::DecideAction>("DecideAction", state);
 	factory.registerNodeType<bt::StopRobot>("StopRobot", BT::RosNodeParams(node, stop_action), state, stop_min_retry);
 	factory.registerNodeType<bt::BeginIntersection>("BeginIntersection", state);
 	factory.registerNodeType<bt::MarkIntersectionStopped>("MarkIntersectionStopped", state);
 	factory.registerNodeType<bt::RetryOnNextTick>("RetryOnNextTick");
-	factory.registerNodeType<bt::EnableLaneFollowing>("EnableLaneFollowing", lane_gate);
 	factory.registerNodeType<bt::DisableLaneFollowing>("DisableLaneFollowing", lane_gate);
 	factory.registerNodeType<bt::LaneFollowing>("LaneFollowing", lane_gate);
+	auto test_result = node->create_publisher<std_msgs::msg::String>(
+		"/function_test/result", rclcpp::QoS(1).reliable().transient_local());
+	factory.registerNodeType<bt::ConfigureFunctionTest>("ConfigureFunctionTest", state);
+	factory.registerNodeType<bt::WaitForTestIntersection>("WaitForTestIntersection", state);
+	factory.registerNodeType<bt::WaitForFinishBarrel>("WaitForFinishBarrel", node);
+	factory.registerNodeType<bt::FunctionTestStop>("FunctionTestStop", BT::RosNodeParams(node, stop_action));
+	factory.registerNodeType<bt::WaitForFunctionTestStop>("WaitForFunctionTestStop");
+	factory.registerNodeType<bt::HoldFunctionTest>("HoldFunctionTest", lane_gate, test_result);
 	factory.registerNodeType<bt::LaneChange>("LaneChange", BT::RosNodeParams(node, lane_change_action), state, min_retry);
 	BT::RosNodeParams intersection_params(node, intersection_action);
 	intersection_params.wait_for_server_timeout = std::chrono::duration_cast<std::chrono::milliseconds>(
 		std::chrono::duration<double>(intersection_server_wait));
 	factory.registerNodeType<bt::IntersectionTurn>("Intersection", intersection_params, state, road_width, intersection_retry);
 
-	BT::Tree tree = factory.createTreeFromFile(tree_file);
+	auto blackboard = BT::Blackboard::create();
+	blackboard->set("function_test_timeout_ms", static_cast<unsigned>(function_test_timeout));
+	BT::Tree tree = factory.createTreeFromFile(tree_file, blackboard);
 	RCLCPP_INFO(log, "bt running: tree = %s, %.0f Hz", tree_file.c_str(), tick_rate);
 
 	rclcpp::Rate rate(tick_rate);

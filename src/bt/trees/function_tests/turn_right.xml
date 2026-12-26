@@ -1,0 +1,8 @@
+<root BTCPP_format="4" main_tree_to_execute="QualificationRightTurn">
+  <include path="subtrees/maneuver_test.xml"/>
+  <!-- Q.4, rulebook p. 26. Start at Barrel 1; finish at Barrel 2. -->
+  <BehaviorTree ID="QualificationRightTurn">
+    <SubTree ID="ManeuverFunctionTest" turn="right" require_stop="false"
+             timeout_ms="{function_test_timeout_ms}"/>
+  </BehaviorTree>
+</root>

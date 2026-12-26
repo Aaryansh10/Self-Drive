@@ -7,8 +7,6 @@ stop_action_server:
     cmd_vel_topic: /cmd_vel             # sole actuator publisher; navigation enters via drive_cmd_topic
     drive_cmd_topic: /cmd_vel_drive
     lane_detections_topic: /detections_lane
-    stop_event_timeout: 20.0 # retain a verified in-lane event after the sign leaves view
-    stop_event_distance_tolerance: 1.5 # match the remembered line to the requested stop
     detection_timeout: 1.0             # stale lane data never releases a stopped robot
     pedestrian_clear_time: 0.5         # continuous clear observations before release
 
@@ -27,20 +25,19 @@ stop_action_server:
       max_distance: 1.5
       max_speed: 2.2
 
-    allow_barrel_stops: false          # enabled only by function_test.launch.py
-    profile_names: [pedestrian, stop_sign, barrel]
+    profile_names: [pedestrian, stop_sign, finish_barrel]
     profiles:
       pedestrian:
-        min_distance: 1.524
-        max_distance: 2.1336
+        min_distance: 1.5
+        max_distance: 2.1
         max_speed: 2.2
       # Distances are measured to the corresponding stop line, not the sign.
       stop_sign:
         min_distance: 0.05
         max_distance: 0.3
         max_speed: 2.2
-
-      barrel:
-        min_distance: 0.15
-        max_distance: 0.9144           # 3 ft, front bumper to nearest barrel surface
-        max_speed: 2.2
+      # Test-only terminal goal: hold zero after success until server restart.
+      finish_barrel:
+        min_distance: 0.30
+        max_distance: 0.9144
+        max_speed: 2.2352

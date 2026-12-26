@@ -1,7 +1,23 @@
 <root BTCPP_format="4" main_tree_to_execute="fiv_2_pull_in_stop_tail">
   <include path="common.xml"/>
-  <!-- Integration tail: tick only after the parking maneuver reports success inside the box. -->
+  <!-- Parking integration tail: invoke only after the maneuver succeeds. -->
   <BehaviorTree ID="fiv_2_pull_in_stop_tail">
-    <SubTree ID="ParkedStop"/>
+    <Fallback>
+      <Sequence>
+        <Timeout msec="{function_test_timeout_ms}">
+          <Sequence>
+              <DisableLaneFollowing/>
+              <FunctionTestStop target_class="finish_barrel" distance="0.0" max_gap="0.9144"/>
+          </Sequence>
+        </Timeout>
+        <HoldFunctionTest result="completed"/>
+      </Sequence>
+      <Parallel success_count="-1" failure_count="1">
+        <HoldFunctionTest result="failed"/>
+        <RetryOnNextTick>
+          <FunctionTestStop target_class="finish_barrel" distance="0.0" max_gap="0.9144"/>
+        </RetryOnNextTick>
+      </Parallel>
+    </Fallback>
   </BehaviorTree>
 </root>

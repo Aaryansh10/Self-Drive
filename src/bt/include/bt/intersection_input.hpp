@@ -13,6 +13,7 @@
 #include "tf2_sensor_msgs/tf2_sensor_msgs.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "vision_interfaces/msg/detection_array.hpp"
+#include "geometry_msgs/msg/pose_stamped.hpp"
 
 namespace bt {
 // Validate a transverse stop-line cloud for every intersection decision.
@@ -27,6 +28,7 @@ public:
         tf_tolerance_ = node->declare_parameter<double>("intersection_tf_tolerance", 0.1);
         sign_ttl_ = node->get_parameter("stop_sign_ttl").as_double();
         min_score_ = node->get_parameter("min_score").as_double();
+        real_threshold_ = node->declare_parameter<double>("sign_real_threshold", 0.5);
         min_points_ = node->declare_parameter<int>("stop_line_min_points", 10);
         half_width_ = node->declare_parameter<double>("stop_line_half_width", 1.2);
         min_span_ = node->declare_parameter<double>("stop_line_min_span", 0.6);
@@ -35,8 +37,9 @@ public:
         max_gap_ = node->declare_parameter<double>("stop_line_max_gap", 0.35);
         sign_distance_tolerance_ = node->declare_parameter<double>("stop_line_sign_distance_tolerance", 1.5);
         const auto line_topic = node->declare_parameter<std::string>("stop_line_topic", "/pc_stopline");
+        line_heading_pub_ = node->create_publisher<geometry_msgs::msg::PoseStamped>("/function_test/stop_line_heading", 10);
         sign_class_ = node->declare_parameter<std::string>("stop_sign_class", "sign");
-        const auto sign_topic = node->declare_parameter<std::string>("sign_detections_topic", "/detections_lane");
+        const auto sign_topic = node->declare_parameter<std::string>("sign_detections_topic", "/detections_depth");
         signs_ = node->create_subscription<vision_interfaces::msg::DetectionArray>(
             sign_topic, rclcpp::SensorDataQoS(),
             [this](vision_interfaces::msg::DetectionArray::ConstSharedPtr msg) { on_signs(*msg); });
@@ -103,21 +106,14 @@ private:
         const vision_interfaces::msg::Detection2D* nearest = nullptr;
         bool saw_sign = false;
         for (const auto& d : msg.detections) {
-            // Sign candidates carry line depth; only the classified STOP label
-            // can request a stop. Legacy OCR fields are not another classifier.
-            if (d.class_name != sign_class_ && d.class_name != "stop_sign" &&
-                d.class_name != "Stop_Sign" && d.class_name != "unknown" && d.class_name != "Unknown") continue;
+            // is_stop_sign may be false for a fake/unknown sign. Its sign class
+            // still identifies a detection whose distance was supplied by fusion.
+            if (d.class_name != sign_class_ && !d.is_stop_sign) continue;
             if (!std::isfinite(d.score) || d.score < min_score_) continue;
             saw_sign = true;
             if (!d.depth_valid || !std::isfinite(d.distance) || d.distance < 0.0 ||
                 d.n_pts < static_cast<unsigned>(std::max(1, min_points_))) continue;
-            const bool classified_stop = (d.class_name == "stop_sign" || d.class_name == "Stop_Sign") && d.is_in_lane;
-            const bool nearest_stop = nearest &&
-                (nearest->class_name == "stop_sign" || nearest->class_name == "Stop_Sign") && nearest->is_in_lane;
-            // Several sign boxes may share the same line. An Unknown box must
-            // not hide a classified STOP simply because it arrived first.
-            if (!nearest || (classified_stop && !nearest_stop) ||
-                (classified_stop == nearest_stop && d.distance < nearest->distance)) nearest = &d;
+            if (!nearest || d.distance < nearest->distance) nearest = &d;
         }
         if (!saw_sign) return;
         sign_input_stamp_ = stamp;
@@ -127,7 +123,8 @@ private:
             sign_points_ = static_cast<int>(nearest->n_pts);
             sign_header_ = msg.header;
             real_sign_stamp_ = -1e9;
-            if ((nearest->class_name == "stop_sign" || nearest->class_name == "Stop_Sign") && nearest->is_in_lane)
+            if (nearest->is_stop_sign && std::isfinite(nearest->sign_real_prob) &&
+                nearest->sign_real_prob >= real_threshold_ && nearest->sign_real_prob <= 1.0)
                 real_sign_stamp_ = stamp;
         }
         // Decisions advance once per cloud observation, not once per message
@@ -180,6 +177,19 @@ private:
                 line_points_ = line.points;
                 line_header_ = msg.header;
                 line_header_.frame_id = base_;
+                try {
+                    const auto transform = buffer_.lookupTransform(odom_, base_, rclcpp::Time(msg.header.stamp),
+                                                                   rclcpp::Duration::from_seconds(0.05));
+                    geometry_msgs::msg::PoseStamped local, world;
+                    local.header = line_header_;
+                    local.pose.orientation.z = std::sin(line.normal_heading / 2.0);
+                    local.pose.orientation.w = std::cos(line.normal_heading / 2.0);
+                    tf2::doTransform(local, world, transform);
+                    line_heading_pub_->publish(world);
+                } catch (const std::exception& ex) {
+                    RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
+                                         "Stop-line heading transform unavailable: %s", ex.what());
+                }
             }
         } catch (const std::exception& ex) {
             RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
@@ -193,7 +203,7 @@ private:
     tf2_ros::Buffer buffer_;
     tf2_ros::TransformListener listener_;
     std::string base_, odom_, sign_class_;
-    double max_age_, tf_tolerance_, sign_ttl_, min_score_, half_width_;
+    double max_age_, tf_tolerance_, sign_ttl_, min_score_, real_threshold_, half_width_;
     double min_span_, line_tolerance_, max_slope_, max_gap_, sign_distance_tolerance_;
     double line_stamp_ = -1e9, line_distance_ = 0, sign_distance_ = 0;
     int line_points_ = 0, sign_points_ = 0;
@@ -203,5 +213,6 @@ private:
     double real_sign_stamp_ = -1e9, sign_input_stamp_ = -1e9;
     rclcpp::Subscription<vision_interfaces::msg::DetectionArray>::SharedPtr signs_;
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lines_;
+    rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr line_heading_pub_;
 };
 } // namespace bt

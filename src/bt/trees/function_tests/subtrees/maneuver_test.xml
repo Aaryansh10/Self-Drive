@@ -1,0 +1,68 @@
+<root BTCPP_format="4">
+  <BehaviorTree ID="ManeuverFunctionTest">
+    <Sequence>
+      <ConfigureFunctionTest turn="{turn}"/>
+      <Fallback>
+        <Sequence>
+          <!-- Bounded test execution, including waiting for perception/results. -->
+          <Timeout msec="{timeout_ms}">
+            <Sequence>
+              <Parallel success_count="1" failure_count="1">
+                <WaitForTestIntersection require_stop="{require_stop}" distance="{line_distance}" needs_stop="{needs_stop}"/>
+                <LaneFollowing/>
+              </Parallel>
+              <Fallback>
+                <ScriptCondition code="needs_stop == false"/>
+                <Sequence>
+                  <!-- Keep an approach path: the stop server owns braking. -->
+                  <Parallel success_count="2" failure_count="1">
+                    <FunctionTestStop target_class="stop_sign" distance="{line_distance}" max_gap="0.30" stopped="{stopped}"/>
+                    <LaneFollowing/>
+                    <Sequence>
+                      <WaitForFunctionTestStop stopped="{stopped}"/>
+                      <DisableLaneFollowing/>
+                      <MarkIntersectionStopped/>
+                      <!-- A finish barrel seen before turn completion must
+                           interrupt the maneuver and enter the failure stop. -->
+                      <Parallel success_count="1" failure_count="1">
+                        <Intersection/>
+                        <Inverter><WaitForFinishBarrel distance="{early_barrel_distance}"/></Inverter>
+                      </Parallel>
+                    </Sequence>
+                  </Parallel>
+                </Sequence>
+              </Fallback>
+              <Fallback>
+                <ScriptCondition code="needs_stop == true"/>
+                <Sequence>
+                  <DisableLaneFollowing/>
+                  <Parallel success_count="1" failure_count="1">
+                    <Intersection/>
+                    <Inverter><WaitForFinishBarrel distance="{early_barrel_distance}"/></Inverter>
+                  </Parallel>
+                </Sequence>
+              </Fallback>
+              <Parallel success_count="1" failure_count="1">
+                <Sequence>
+                  <WaitForFinishBarrel distance="{barrel_distance}"/>
+                  <FunctionTestStop target_class="finish_barrel" distance="{barrel_distance}" max_gap="0.9144"/>
+                </Sequence>
+                <LaneFollowing/>
+              </Parallel>
+            </Sequence>
+          </Timeout>
+          <DisableLaneFollowing/>
+          <HoldFunctionTest result="completed"/>
+        </Sequence>
+        <!-- Report failure immediately; cancel motion and request a held stop.
+             Retrying only this emergency stop cannot retry the maneuver. -->
+        <Parallel success_count="-1" failure_count="1">
+          <HoldFunctionTest result="failed"/>
+          <RetryOnNextTick>
+            <FunctionTestStop target_class="finish_barrel" distance="0.0" max_gap="0.9144"/>
+          </RetryOnNextTick>
+        </Parallel>
+      </Fallback>
+    </Sequence>
+  </BehaviorTree>
+</root>

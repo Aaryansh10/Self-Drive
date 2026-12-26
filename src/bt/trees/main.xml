@@ -4,27 +4,26 @@
             <DecideAction decision="{decision}" obstacle_id="{obstacle_id}" distance="{stop_distance}"/>
             <ReactiveFallback>
                 <!-- Pedestrian/emergency stop can preempt a latched intersection. -->
-                <Sequence>
+                <ReactiveSequence>
                     <ScriptCondition code="decision == 'stop'"/>
-                    <EnableLaneFollowing/>
-                    <!-- Keep the accepted stop running through perception dropout.
-                         The stop server owns braking and pedestrian clearance. -->
-                    <StopRobot distance="{stop_distance}"/>
-                </Sequence>
+                    <DisableLaneFollowing/>
+                    <KeepRunningUntilFailure>
+                        <ForceSuccess><StopRobot distance="{stop_distance}"/></ForceSuccess>
+                    </KeepRunningUntilFailure>
+                </ReactiveSequence>
                 <Sequence>
                     <ScriptCondition code="decision == 'intersection'"/>
                     <BeginIntersection needs_stop="{needs_stop}"/>
+                    <DisableLaneFollowing/>
                     <RetryOnNextTick>
                         <Sequence>
                             <Fallback>
                                 <ScriptCondition code="needs_stop == false"/>
                                 <Sequence>
-                                    <EnableLaneFollowing/>
                                     <StopRobot distance="{stop_distance}"/>
                                     <MarkIntersectionStopped needs_stop="{needs_stop}"/>
                                 </Sequence>
                             </Fallback>
-                            <DisableLaneFollowing/>
                             <Intersection/>
                         </Sequence>
                     </RetryOnNextTick>

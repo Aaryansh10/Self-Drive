@@ -1,180 +1,231 @@
 #include <cstdlib>
-#include <filesystem>
 #include <iostream>
+#include <thread>
 #include "bt/function_test_nodes.hpp"
-#define CHECK(e) do { if (!(e)) { std::cerr << "FAIL " << __LINE__ << ": " #e "\n"; std::exit(1); } } while (0)
+
+#define CHECK(expr) do { if (!(expr)) { std::cerr << "FAIL " << __LINE__ << ": " #expr "\n"; std::exit(1); } } while (0)
 using Status = BT::NodeStatus;
 
 struct Scenario {
     double time = 1.0;
     std::shared_ptr<bt::SharedState> state;
-    bool lane = false, terminal = false;
-    int stops = 0, changes = 0, turns = 0, canceled_changes = 0;
-    Status stop_result = Status::RUNNING, change_result = Status::RUNNING, turn_result = Status::RUNNING;
-    uint8_t turn = 99;
+    bool lane = false, barrel = false;
+    bool stop_reached = false;
+    int turns = 0, sign_stops = 0, finish_stops = 0, emergency_stops = 0;
+    uint8_t direction = 255;
+    Status stop_result = Status::RUNNING, turn_result = Status::RUNNING;
+    std::string result;
     Scenario() {
         bt::DecisionConfig cfg;
-        cfg.min_distance = 0.05;
-        cfg.confirm_stop = cfg.confirm_change = 1;
+        cfg.confirm_intersection = 1;
+        cfg.classes["sign"] = {bt::Action::NONE, 5.0, true};
+        cfg.classes["stopline"] = {bt::Action::INTERSECTION, 3.96};
         state = std::make_shared<bt::SharedState>(cfg, 1.0, [this] { return time; });
     }
-    void detect(const char* cls, long id = 1, double x = 10) {
-        bt::Detection d;
-        d.cls=cls; d.id=id; d.x=x; d.distance=4; d.valid=true; d.score=1; d.n_pts=5;
-        time += 0.1;
-        state->on_detections({d});
+    void line(bool real_sign) {
+        bt::Detection line;
+        line.cls = "stopline"; line.valid = true; line.score = 1.0;
+        line.n_pts = 10; line.distance = 3.0;
+        std::vector<bt::Detection> detections{line};
+        if (real_sign) { line.cls = "sign"; detections.push_back(line); }
+        state->on_intersection_detections(detections);
     }
 };
 
-class ActionStub : public BT::StatefulActionNode {
+class StopStub : public BT::StatefulActionNode {
 public:
-    ActionStub(const std::string& n, const BT::NodeConfig& c, Scenario* s, int kind)
-        : BT::StatefulActionNode(n,c), s_(s), kind_(kind) {}
-    static BT::PortsList providedPorts() {
-        return {BT::InputPort<double>("distance"), BT::InputPort<int>("obstacle_id"),
-                BT::InputPort<std::string>("target_class", "", "Explicit hold"),
-                BT::InputPort<bool>("terminal_stop", false, "Terminal hold")};
-    }
+    StopStub(const std::string& n, const BT::NodeConfig& c, Scenario* s)
+        : BT::StatefulActionNode(n, c), s_(s) {}
+    static BT::PortsList providedPorts() { return bt::FunctionTestStop::providedPorts(); }
     Status onStart() override {
-        sent_ = s_->state->current();
-        if (kind_ == 0) {
-            ++s_->stops;
-            s_->terminal = s_->state->terminal_stop(sent_) || getInput<bool>("terminal_stop").value();
-        } else if (kind_ == 1) {
-            ++s_->changes;
-        } else {
-            ++s_->turns;
-            CHECK(!s_->lane);
-            sent_ = s_->state->active_intersection();
-            CHECK(!sent_.needs_stop);
-            CHECK(s_->state->peek_turn(s_->turn));
+        const auto cls = getInput<std::string>("target_class").value();
+        const double distance = getInput<double>("distance").value();
+        if (cls == "stop_sign") {
+            ++s_->sign_stops;
+            setOutput("stopped", false);
+            CHECK(distance == 3.0);
+            CHECK(getInput<double>("max_gap").value() == 0.30);
+        } else if (distance == 0.0) { ++s_->emergency_stops; return Status::SUCCESS; }
+        else {
+            ++s_->finish_stops;
+            CHECK(s_->turns == 1);
+            CHECK(distance == 4.0);
+            CHECK(getInput<double>("max_gap").value() == 0.9144);
         }
-        return result();
+        return s_->stop_result;
     }
-    Status onRunning() override { return result(); }
-    void onHalted() override { if (kind_==1) ++s_->canceled_changes; }
-private:
-    Status result() {
-        const auto result = kind_==0 ? s_->stop_result : kind_==1 ? s_->change_result : s_->turn_result;
-        if (result==Status::SUCCESS) {
-            if (kind_==2) s_->state->complete_intersection(sent_);
-            else s_->state->mark_handled(sent_);
-        }
-        return result;
+    Status onRunning() override {
+        if (getInput<std::string>("target_class").value() == "stop_sign" && s_->stop_reached)
+            setOutput("stopped", true);
+        return s_->stop_result;
     }
-    Scenario* s_;
-    int kind_;
-    bt::Decision sent_;
-};
-
-class LaneStub : public BT::StatefulActionNode {
-public:
-    LaneStub(const std::string& n, const BT::NodeConfig& c, Scenario* s)
-        : BT::StatefulActionNode(n,c), s_(s) {}
-    static BT::PortsList providedPorts() { return {}; }
-    Status onStart() override { s_->lane=true; return Status::RUNNING; }
-    Status onRunning() override { return Status::RUNNING; }
     void onHalted() override {}
 private:
     Scenario* s_;
 };
 
-BT::Tree make_tree(Scenario& s, const std::string& file) {
-    BT::BehaviorTreeFactory f;
-    f.registerNodeType<bt::ConfigureTestStage>("ConfigureTestStage", s.state);
-    f.registerNodeType<bt::TestStageComplete>("TestStageComplete", s.state);
-    f.registerNodeType<bt::DecideAction>("DecideAction", s.state);
-    f.registerNodeType<bt::BeginIntersection>("BeginIntersection", s.state);
-    f.registerNodeType<bt::RetryOnNextTick>("RetryOnNextTick");
-    f.registerNodeType<ActionStub>("StopRobot", &s, 0);
-    f.registerNodeType<ActionStub>("LaneChange", &s, 1);
-    f.registerNodeType<ActionStub>("Intersection", &s, 2);
-    f.registerSimpleAction("EnableLaneFollowing", [&s](BT::TreeNode&) { s.lane=true; return Status::SUCCESS; });
-    f.registerSimpleAction("DisableLaneFollowing", [&s](BT::TreeNode&) { s.lane=false; return Status::SUCCESS; });
-    f.registerNodeType<LaneStub>("LaneFollowing", &s);
-    return f.createTreeFromFile(std::string(TEST_TREE_DIR) + "/" + file + ".xml");
+class TurnStub : public BT::StatefulActionNode {
+public:
+    TurnStub(const std::string& n, const BT::NodeConfig& c, Scenario* s)
+        : BT::StatefulActionNode(n, c), s_(s) {}
+    static BT::PortsList providedPorts() { return {}; }
+    Status onStart() override {
+        CHECK(!s_->lane);
+        CHECK(!s_->state->active_intersection().needs_stop);
+        CHECK(s_->state->peek_turn(s_->direction));
+        ++s_->turns;
+        return outcome();
+    }
+    Status onRunning() override { return outcome(); }
+    void onHalted() override {}
+private:
+    Status outcome() {
+        if (s_->turn_result == Status::SUCCESS)
+            s_->state->complete_intersection(s_->state->active_intersection());
+        return s_->turn_result;
+    }
+    Scenario* s_;
+};
+
+class LaneStub : public BT::StatefulActionNode {
+public:
+    LaneStub(const std::string& n, const BT::NodeConfig& c, Scenario* s)
+        : BT::StatefulActionNode(n, c), s_(s) {}
+    static BT::PortsList providedPorts() { return {}; }
+    Status onStart() override { s_->lane = true; return Status::RUNNING; }
+    Status onRunning() override { return Status::RUNNING; }
+    void onHalted() override { s_->lane = false; }
+private:
+    Scenario* s_;
+};
+
+class FinishStub : public BT::StatefulActionNode {
+public:
+    FinishStub(const std::string& n, const BT::NodeConfig& c, Scenario* s)
+        : BT::StatefulActionNode(n, c), s_(s) {}
+    static BT::PortsList providedPorts() { return bt::WaitForFinishBarrel::providedPorts(); }
+    Status onStart() override { return onRunning(); }
+    Status onRunning() override {
+        if (!s_->barrel) return Status::RUNNING;
+        setOutput("distance", 4.0);
+        return Status::SUCCESS;
+    }
+    void onHalted() override {}
+private:
+    Scenario* s_;
+};
+
+class HoldStub : public BT::StatefulActionNode {
+public:
+    HoldStub(const std::string& n, const BT::NodeConfig& c, Scenario* s)
+        : BT::StatefulActionNode(n, c), s_(s) {}
+    static BT::PortsList providedPorts() { return bt::HoldFunctionTest::providedPorts(); }
+    Status onStart() override {
+        s_->result = getInput<std::string>("result").value();
+        return onRunning();
+    }
+    Status onRunning() override { s_->lane = false; return Status::RUNNING; }
+    void onHalted() override {}
+private:
+    Scenario* s_;
+};
+
+BT::Tree make_tree(Scenario& s, const std::string& file, int timeout = 120000) {
+    BT::BehaviorTreeFactory factory;
+    factory.registerNodeType<bt::ConfigureFunctionTest>("ConfigureFunctionTest", s.state);
+    factory.registerNodeType<bt::WaitForTestIntersection>("WaitForTestIntersection", s.state);
+    factory.registerNodeType<bt::MarkIntersectionStopped>("MarkIntersectionStopped", s.state);
+    factory.registerNodeType<bt::RetryOnNextTick>("RetryOnNextTick");
+    factory.registerNodeType<bt::WaitForFunctionTestStop>("WaitForFunctionTestStop");
+    factory.registerNodeType<StopStub>("FunctionTestStop", &s);
+    factory.registerNodeType<TurnStub>("Intersection", &s);
+    factory.registerNodeType<LaneStub>("LaneFollowing", &s);
+    factory.registerNodeType<FinishStub>("WaitForFinishBarrel", &s);
+    factory.registerNodeType<HoldStub>("HoldFunctionTest", &s);
+    factory.registerSimpleAction("DisableLaneFollowing", [&s](BT::TreeNode&) {
+        s.lane = false; return Status::SUCCESS;
+    });
+    auto bb = BT::Blackboard::create();
+    bb->set("function_test_timeout_ms", static_cast<unsigned>(timeout));
+    return factory.createTreeFromFile(std::string(TEST_TREE_DIR) + "/" + file + ".xml", bb);
 }
 
 int main() {
-    rclcpp::init(0, nullptr);
-    { // Verify the real ROS goal builder carries the stage's terminal contract.
+    const std::vector<std::string> files = {"turn_left", "turn_right", "intersection_lane_keeping",
+        "intersection_left_turn", "intersection_right_turn"};
+    const std::vector<uint8_t> directions = {1, 2, 0, 1, 2};
+    for (size_t i = 0; i < files.size(); ++i) {
+        const bool stop_required = i >= 2;
         Scenario s;
-        s.state->configure_stage("barrel", bt::Action::STOP, true, 0);
-        s.detect("barrel");
-        auto node = std::make_shared<rclcpp::Node>("terminal_goal_contract_test");
-        BT::NodeConfig conf;
-        bt::StopRobot client("stop", conf, BT::RosNodeParams(node, "stop"), s.state, 0.0);
-        stop_interfaces::action::Stop::Goal goal;
-        CHECK(client.setGoal(goal));
-        CHECK(goal.terminal_stop && goal.target_class == "barrel" && goal.obstacle_distance == 4.0F);
-    }
-    // Parse every standalone tree and integration tail, resolving real include paths.
-    for (const auto& file : std::filesystem::directory_iterator(TEST_TREE_DIR)) {
-        if (file.path().extension() != ".xml" || file.path().stem() == "common") continue;
-        Scenario s;
-        auto tree = make_tree(s, file.path().stem());
-        CHECK(tree.tickOnce()==Status::RUNNING);
-        tree.haltTree();
-    }
-    for (const auto& name : {"fv_4_obstacle_lane_change", "fvi_2_curved_lane_change", "fvii_1_pothole", "fv_3_pedestrian_lane_change"}) {
-        Scenario s;
-        auto tree=make_tree(s,name);
+        auto tree = make_tree(s, files[i]);
         tree.tickOnce();
-        const std::string n(name);
-        const char* cls = n=="fvii_1_pothole" ? "pothole" : n=="fv_3_pedestrian_lane_change" ? "pedestrian" : "barrel";
-        s.detect(cls); tree.tickOnce(); CHECK(s.changes==1 && s.stops==0);
-        s.change_result=Status::FAILURE; tree.tickOnce();
-        s.change_result=Status::RUNNING; tree.tickOnce(); CHECK(s.changes==2 && s.stops==0);
-        s.change_result=Status::SUCCESS; tree.tickOnce();
-        if (std::string(cls)=="barrel") {
-            s.detect("barrel"); tree.tickOnce(); CHECK(s.stops==0); // bypassed obstacle is not the finish
+        CHECK(s.lane && s.turns == 0 && s.finish_stops == 0);
+        s.line(stop_required);
+        tree.tickOnce();
+        if (stop_required) {
+            CHECK(s.sign_stops == 1 && s.turns == 0 && s.lane);
+            s.time += 30;  // Accepted stop must survive lost perception.
+            tree.tickOnce();
+            CHECK(s.sign_stops == 1 && s.turns == 0);
+            s.stop_reached = true;
+            tree.tickOnce();
         }
-        s.detect("barrel",2,30); tree.tickOnce(); CHECK(s.stops==1 && s.terminal);
-        s.time += 3; tree.tickOnce(); CHECK(s.stops==1); // active stop survives stale perception
-        s.stop_result=Status::SUCCESS; tree.tickOnce(); CHECK(!s.lane);
-        for(int i=0;i<5;++i) tree.tickOnce();
-        CHECK(s.stops==1 && s.changes==2 && !s.lane);
+        CHECK(s.turns == 1 && s.direction == directions[i] && !s.lane);
+        s.turn_result = Status::SUCCESS;
+        if (stop_required) s.stop_result = Status::SUCCESS;
+        tree.tickOnce();
+        CHECK(s.lane && s.finish_stops == 0 && s.result.empty());
+        s.stop_result = Status::RUNNING;
+        s.barrel = true;
+        tree.tickOnce();
+        CHECK(s.finish_stops == 1 && s.lane && s.result.empty());
+        s.stop_result = Status::SUCCESS;
+        tree.tickOnce();
+        CHECK(s.result == "completed" && !s.lane);
+        for (int n = 0; n < 20; ++n) tree.tickOnce();
+        CHECK(s.turns == 1 && s.finish_stops == 1 && s.emergency_stops == 0);
+        uint8_t unused;
+        CHECK(!s.state->peek_turn(unused));
     }
-    for (const auto& name : {"fiii_1_lane_keeping", "fiii_2_left_turn", "fiii_3_right_turn"}) {
+    for (size_t i = 2; i < files.size(); ++i) {
         Scenario s;
-        auto tree=make_tree(s,name); tree.tickOnce();
-        s.detect("unknown"); tree.tickOnce(); CHECK(s.stops==0 && s.turns==0);
-        s.detect("barrel"); tree.tickOnce(); CHECK(s.stops==0);
-        s.detect("stop_sign"); tree.tickOnce(); CHECK(s.stops==1 && !s.terminal);
-        s.stop_result=Status::SUCCESS; tree.tickOnce(); tree.tickOnce();
-        CHECK(s.turns==1);
-        CHECK(s.turn== (std::string(name)=="fiii_2_left_turn" ? 1 : std::string(name)=="fiii_3_right_turn" ? 2 : 0));
-        s.turn_result=Status::SUCCESS; tree.tickOnce();
-        s.stop_result=Status::RUNNING;
-        s.detect("barrel",3,30); tree.tickOnce(); CHECK(s.stops==2 && s.terminal);
-        s.stop_result=Status::SUCCESS; tree.tickOnce(); CHECK(!s.lane);
+        auto tree = make_tree(s, files[i]);
+        s.line(false);
+        tree.tickOnce();
+        CHECK(s.result.empty() && s.lane && s.sign_stops == 1 && s.turns == 0);
+        s.stop_reached = true;
+        tree.tickOnce();
+        CHECK(s.turns == 1 && !s.lane);
     }
-    {
+    {  // Action failure is terminal, never a lane-follow fallback or turn retry.
         Scenario s;
-        auto tree=make_tree(s,"fv_2_dynamic_pedestrian"); tree.tickOnce();
-        s.detect("barrel"); tree.tickOnce(); CHECK(s.stops==0);
-        s.detect("pedestrian"); tree.tickOnce(); CHECK(s.stops==1 && !s.terminal);
-        s.time+=10; tree.tickOnce(); CHECK(s.stops==1);
-        s.stop_result=Status::SUCCESS; tree.tickOnce();
-        s.stop_result=Status::RUNNING;
-        s.detect("barrel",2,30); tree.tickOnce(); CHECK(s.stops==2 && s.terminal);
+        auto tree = make_tree(s, "turn_left");
+        s.line(false);
+        s.turn_result = Status::FAILURE;
+        tree.tickOnce();
+        CHECK(s.result == "failed" && s.turns == 1 && !s.lane);
+        for (int n = 0; n < 10; ++n) tree.tickOnce();
+        CHECK(s.turns == 1 && s.emergency_stops == 1);
+        uint8_t turn;
+        CHECK(s.state->peek_turn(turn) && turn == 1);
     }
-    {
+    {  // A barrel detected before the turn completes cancels the turn and stops.
         Scenario s;
-        auto tree=make_tree(s,"fv_1_static_pedestrian"); tree.tickOnce();
-        s.detect("pedestrian"); tree.tickOnce(); CHECK(s.terminal);
-        s.stop_result=Status::SUCCESS; tree.tickOnce(); CHECK(!s.lane);
+        auto tree = make_tree(s, "turn_left");
+        s.line(false);
+        tree.tickOnce();
+        CHECK(s.turns == 1 && s.result.empty());
+        s.barrel = true;
+        tree.tickOnce();
+        CHECK(s.result == "failed" && s.emergency_stops == 1 && !s.lane);
     }
-    {
+    {  // Missing perception must finish with failure within the test budget.
         Scenario s;
-        auto tree=make_tree(s,"fv_4_obstacle_lane_change"); tree.tickOnce();
-        s.detect("barrel"); tree.tickOnce();
-        s.detect("pedestrian",2,20); tree.tickOnce();
-        CHECK(s.stops==1 && !s.terminal && s.canceled_changes==1);
-        s.stop_result=Status::SUCCESS; tree.tickOnce();
-        s.time += 0.6; // Expire the decider's short pedestrian dropout hold.
-        s.detect("barrel"); tree.tickOnce(); CHECK(s.changes==2);
+        auto tree = make_tree(s, "turn_right", 10);
+        tree.tickOnce();
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        tree.tickOnce();
+        CHECK(s.result == "failed" && !s.lane && s.emergency_stops == 1);
     }
-    rclcpp::shutdown();
-    std::cout << "PASS: all function XMLs, stage ordering, retries, terminal holds, obstacle memory and pedestrian preemption\n";
+    std::cout << "All five function trees: ordering, direction, finish latch and failures passed\n";
 }

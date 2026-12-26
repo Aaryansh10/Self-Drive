@@ -106,29 +106,3 @@ For standard 3D obstacles (cars, pedestrians, cones, etc.), the node fuses the 3
 
 # `obstacle_memory.cpp`
 
-
-## Stop signs: reference perception path
-
-The lane filter uses `pc_whitelane` and `pc_yellowlane` (`PointCloud2`, sensor
-QoS), matching the supplied working implementation. Fusion assigns the fresh
-`pc_stopline` position/depth to `stop_sign`. The original lane filter tests that
-position against its fitted lane boundaries and publishes `is_in_lane`.
-
-Obstacle memory uses the reference confirmation, matching, and expiry rules.
-`stop_sign`/`Stop_Sign` is the STOP label; `unknown`/`Unknown` and generic `sign`
-are excluded, regardless of legacy OCR fields. STOP signs must pass the same
-in-lane gate as other tracked obstacles. No additional 0.5-second tracker expiry
-or second stop-line cloud validator is applied.
-
-The BT maps tracked `stop_sign` to the stop action, using `position_base.x` as
-line distance. Completed stop-sign IDs are handled once; pedestrians can stop
-again. Intersection traversal remains a separate decision and does not add a
-second stop for the same sign in the default configuration.
-
-Run the perception/server checks with the built workspace sourced:
-
-```bash
-ROS_DOMAIN_ID=91 python3 src/lidar_cam_fusion/test/check_stop_line_pipeline.py
-ROS_DOMAIN_ID=93 python3 src/lidar_cam_fusion/test/check_stop_line_tracking.py
-ROS_DOMAIN_ID=95 python3 src/bt/test/check_tracked_stop_ros.py
-```

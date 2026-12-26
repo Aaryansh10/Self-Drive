@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>stop_function_tests</name>
+  <version>0.1.0</version>
+  <description>Independent stop function tests using the main branch navigation nodes.</description>
+  <maintainer email="sunandamishra0906@gmail.com">Sunanda Mishra</maintainer>
+  <license>TODO: License declaration</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>bt</depend>
+  <depend>rclcpp</depend><depend>rclcpp_action</depend><depend>std_msgs</depend>
+  <depend>fusion_interfaces</depend><depend>vision_interfaces</depend>
+  <depend>lane_change_interfaces</depend><depend>intersection_interfaces_cpp</depend>
+  <depend>stop_interfaces</depend><depend>behaviortree_cpp</depend><depend>behaviortree_ros2</depend>
+  <depend>sensor_msgs</depend><depend>tf2_ros</depend><depend>tf2_sensor_msgs</depend>
+  <exec_depend>stop_action</exec_depend><exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <test_depend>rclpy</test_depend><test_depend>nav_msgs</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

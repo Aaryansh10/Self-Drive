@@ -10,6 +10,7 @@ struct StopLineGeometry {
     bool valid = false;
     double distance = 0;
     int points = 0;
+    double normal_heading = 0; // forward-facing line normal relative to robot
 };
 
 // Find a well-supported transverse ground-plane line x = intercept + slope*y.
@@ -53,7 +54,17 @@ inline StopLineGeometry find_stop_line(const std::vector<StopLinePoint>& points,
                     for (size_t i = start; i < stop; ++i) forward.push_back(group[i].x);
                     const size_t edge = forward.size() / 10;
                     std::nth_element(forward.begin(), forward.begin() + edge, forward.end());
-                    best = {true, forward[edge], static_cast<int>(forward.size())};
+                    double sx = 0, sy = 0, syy = 0, sxy = 0;
+                    for (size_t i = start; i < stop; ++i) {
+                        sx += group[i].x; sy += group[i].y;
+                        syy += group[i].y * group[i].y; sxy += group[i].x * group[i].y;
+                    }
+                    const double n = static_cast<double>(stop - start);
+                    const double denom = n * syy - sy * sy;
+                    if (denom <= 1e-9) { start = stop; continue; }
+                    const double fitted_slope = (n * sxy - sx * sy) / denom;
+                    if (std::abs(fitted_slope) > max_slope) { start = stop; continue; }
+                    best = {true, forward[edge], static_cast<int>(forward.size()), -std::atan(fitted_slope)};
                 }
                 start = stop;
             }

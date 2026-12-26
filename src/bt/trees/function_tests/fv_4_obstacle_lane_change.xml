@@ -1,10 +1,23 @@
 <root BTCPP_format="4" main_tree_to_execute="fv_4_obstacle_lane_change">
   <include path="common.xml"/>
+
   <BehaviorTree ID="fv_4_obstacle_lane_change">
-    <Sequence>
-      <SubTree ID="RunTestStage" target="barrel" action="change" terminal="false" turn="straight"/>
-      <SubTree ID="RunTestStage" target="barrel" action="stop" terminal="true" turn="straight"/>
-      <SubTree ID="FinishedTest"/>
-    </Sequence>
+    <Fallback>
+      <Sequence>
+        <Timeout msec="{function_test_timeout_ms}">
+          <Sequence>
+              <SubTree ID="StopTestBypass" target="barrel"/>
+              <SubTree ID="StopTestBarrelFinish"/>
+          </Sequence>
+        </Timeout>
+        <HoldFunctionTest result="completed"/>
+      </Sequence>
+      <Parallel success_count="-1" failure_count="1">
+        <HoldFunctionTest result="failed"/>
+        <RetryOnNextTick>
+          <FunctionTestStop target_class="finish_barrel" distance="0.0" max_gap="0.9144"/>
+        </RetryOnNextTick>
+      </Parallel>
+    </Fallback>
   </BehaviorTree>
 </root>

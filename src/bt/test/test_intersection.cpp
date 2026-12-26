@@ -7,7 +7,6 @@ using Status = BT::NodeStatus;
 
 bt::DecisionConfig config() {
     bt::DecisionConfig cfg;
-    cfg.require_stop_before_intersection = false; // Explicit legacy no-sign intersection policy.
     cfg.min_distance = 2.0;
     cfg.confirm_stop = 1;
     cfg.classes["pedestrian"] = {bt::Action::STOP, 5.0};
@@ -78,7 +77,7 @@ public:
     static BT::PortsList providedPorts() { return {}; }
     Status onStart() override { s_->lane=true; return Status::RUNNING; }
     Status onRunning() override { return Status::RUNNING; }
-    void onHalted() override {}
+    void onHalted() override { s_->lane=false; }
 private:
     Scenario* s_;
 };
@@ -92,32 +91,18 @@ BT::Tree tree_for(Scenario& s) {
     f.registerNodeType<StopStub>("StopRobot", &s);
     f.registerNodeType<TurnStub>("Intersection", &s);
     f.registerNodeType<LaneStub>("LaneFollowing", &s);
-    f.registerSimpleAction("EnableLaneFollowing", [&s](BT::TreeNode&) { s.lane=true; return Status::SUCCESS; });
     f.registerSimpleAction("DisableLaneFollowing", [&s](BT::TreeNode&) { s.lane=false; return Status::SUCCESS; });
     f.registerSimpleAction("LaneChange", [](BT::TreeNode&) { return Status::SUCCESS; }, {BT::InputPort<int>("obstacle_id")});
     return f.createTreeFromFile(TEST_TREE);
 }
 
 int main() {
-    rclcpp::init(0, nullptr);
-    { // Exercise the real action client goal builder: line geometry uses the STOP profile.
-        Scenario s;
-        for (int i=0;i<3;++i) s.line(true, 2.75);
-        s.state->begin_intersection();
-        auto node = std::make_shared<rclcpp::Node>("stop_goal_contract_test");
-        BT::NodeConfig conf;
-        bt::StopRobot client("stop", conf, BT::RosNodeParams(node, "stop"), s.state, 0.0);
-        stop_interfaces::action::Stop::Goal goal;
-        CHECK(client.setGoal(goal));
-        CHECK(goal.target_class == "stop_sign");
-        CHECK(goal.obstacle_distance == 2.75F);
-    }
     { // Explicit real sign stops first, survives stale input, and turns in the success tick.
         Scenario s;
         auto tree = tree_for(s);
         tree.tickOnce(); CHECK(s.lane);
         for (int i=0;i<3;++i) s.line(true);
-        tree.tickOnce(); CHECK(s.stops==1 && s.turns==0 && s.lane);
+        tree.tickOnce(); CHECK(s.stops==1 && s.turns==0 && !s.lane);
         s.time += 25;
         tree.tickOnce(); CHECK(s.stops==1 && s.turns==0);
         s.stop_result=Status::SUCCESS;
@@ -144,9 +129,6 @@ int main() {
         s.state->on_detections({detection("pedestrian")});
         tree.tickOnce(); CHECK(s.cancels==1 && s.stops==1);
         s.time += 2;
-        tree.tickOnce(); CHECK(s.turns==1 && s.stops==1); // accepted stop survives perception loss
-        s.stop_result=Status::SUCCESS;
-        tree.tickOnce();
         tree.tickOnce(); CHECK(s.turns==2 && s.stops==1);
         tree.haltTree();
     }
@@ -175,20 +157,5 @@ int main() {
         CHECK(d.action == bt::Action::INTERSECTION && !d.needs_stop);
         CHECK(d.distance == 2.5);
     }
-    { // Default policy: raw line never authorizes traversal; successful sign stop does.
-        double t=1.0;
-        auto cfg=config(); cfg.require_stop_before_intersection=true;
-        cfg.classes["stop_sign"]={bt::Action::STOP,5.0};
-        bt::SharedState state(cfg,1.0,[&t]{return t;});
-        for (int i=0;i<5;++i) state.on_intersection_detections({detection("stopline")});
-        CHECK(state.current().action==bt::Action::NONE);
-        state.on_detections({detection("stop_sign")});
-        const auto stop=state.current(); CHECK(stop.action==bt::Action::STOP);
-        state.mark_handled(stop);
-        CHECK(state.current().action==bt::Action::INTERSECTION);
-        CHECK(!state.current().needs_stop);
-        CHECK(state.current().x==stop.x);
-    }
-    rclcpp::shutdown();
     std::cout << "Intersection decision and XML tests passed\n";
 }

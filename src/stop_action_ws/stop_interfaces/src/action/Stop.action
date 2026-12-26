@@ -1,8 +1,7 @@
 # ---- Goal ----
 float32 hold_time          # legacy request; server uses lane clearance for pedestrians, 2 s for stop signs at their corresponding lines
-string target_class        # pedestrian | stop_sign | barrel (test-only) | hold
+string target_class        # pedestrian | stop_sign | finish_barrel (holds zero until server restart)
 float32 obstacle_distance # for stop_sign: forward distance to its corresponding stop line
-bool terminal_stop        # complete at standstill and latch zero velocity until server restart
 ---
 # ---- Result ----
 bool success
